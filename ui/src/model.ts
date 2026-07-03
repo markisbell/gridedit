@@ -249,6 +249,54 @@ export function polyLen(geom: LonLat[], toM: (q: LonLat) => [number, number]): n
   return len;
 }
 
+/** Perpendicular render offset (px) per line so cables sharing a street run
+ *  side by side instead of on top of each other. Lines conflict when they use
+ *  the same street segment (identical consecutive geometry vertices — routed
+ *  lines share exact graph coordinates); greedy coloring assigns each line the
+ *  smallest free slot among its conflicts, slot n -> n·4 px. Magnitudes only
+ *  (no alternating sign): the plugin offsets relative to each line's own
+ *  digitizing direction, so equal-magnitude opposite signs could coincide. */
+export function lineOffsets(lines: GridLine[]): Map<string, number> {
+  const keyOfP = (p: LonLat) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
+  const segUsers = new Map<string, string[]>();
+  for (const line of lines) {
+    for (let i = 0; i < line.geometry.length - 1; i++) {
+      const ka = keyOfP(line.geometry[i]);
+      const kb = keyOfP(line.geometry[i + 1]);
+      const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const u = segUsers.get(k);
+      if (u) {
+        if (!u.includes(line.id)) u.push(line.id);
+      } else {
+        segUsers.set(k, [line.id]);
+      }
+    }
+  }
+  const conflicts = new Map<string, Set<string>>();
+  for (const users of segUsers.values()) {
+    if (users.length < 2) continue;
+    for (const a of users) {
+      for (const b of users) {
+        if (a === b) continue;
+        if (!conflicts.has(a)) conflicts.set(a, new Set());
+        conflicts.get(a)!.add(b);
+      }
+    }
+  }
+  const offset = new Map<string, number>();
+  for (const line of lines) {
+    const used = new Set<number>();
+    for (const other of conflicts.get(line.id) ?? []) {
+      const o = offset.get(other);
+      if (o !== undefined) used.add(o);
+    }
+    let slot = 0;
+    while (used.has(slot * 4)) slot++;
+    offset.set(line.id, slot * 4);
+  }
+  return offset;
+}
+
 /** Map line weight: mains by cable cross-section, service drops thin. */
 export const widthFor = (cable: string, role: "main" | "service" = "main"): number => {
   if (role === "service") return 1.5;

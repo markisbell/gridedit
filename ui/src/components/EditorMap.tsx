@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import "leaflet-polylineoffset";
 import type { OsmArea, LonLat, Building } from "../types";
 import { snapToStreets, routeOnStreets, type StreetGraph, type Snap } from "../graph";
-import { nearestNode, snapToGridLines, widthFor, type GridState, type Selection, type Tool } from "../model";
+import { lineOffsets, nearestNode, snapToGridLines, widthFor, type GridState, type Selection, type Tool } from "../model";
 
 const TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
 const CABLE_COLOR = "#1d4ed8";
@@ -223,12 +224,14 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       ...grid.lines.filter((l) => l.role === "service"),
       ...grid.lines.filter((l) => l.role === "main"),
     ];
+    const offsets = lineOffsets(grid.lines);            // cables sharing a street run side by side
     for (const line of ordered) {
       const sel = selection?.kind === "line" && selection.id === line.id;
       const pl = L.polyline(line.geometry.map(ll), {
         color: sel ? SELECT_COLOR : CABLE_COLOR,
         weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
         opacity: line.role === "service" ? 0.8 : 0.95,
+        offset: offsets.get(line.id) ?? 0,
       }).addTo(layer);
       pl.on("click", (ev) => {
         if (toolRef.current !== "pan") return;   // in draw mode the map click handles it
