@@ -9,6 +9,7 @@ import {
   type Selection, type Tool,
 } from "./model";
 import EditorMap from "./components/EditorMap";
+import ExportPanel from "./components/ExportPanel";
 import SidePanel from "./components/SidePanel";
 
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
@@ -27,6 +28,7 @@ export default function App() {
   const [drawFrom, setDrawFrom] = useState<string | null>(null);
   const [drawCable, setDrawCable] = useState(DEFAULT_CABLE);          // laid by the line tool
   const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
+  const [exportOpen, setExportOpen] = useState(false);
 
   const graph = useMemo(() => {
     if (!area) return null;
@@ -63,6 +65,7 @@ export default function App() {
     setTool(tool === tl ? "pan" : tl);
     setDrawFrom(null);
     setSelection(null);
+    setExportOpen(false);
   };
 
   const selectBbox = async (s: number, w: number, n: number, e: number) => {
@@ -274,6 +277,15 @@ export default function App() {
             ))}
           </select>
         )}
+        <button className={exportOpen ? "on" : ""} disabled={!grid.stationId || !grid.lines.length}
+                onClick={() => {
+                  setExportOpen(!exportOpen);
+                  setSelection(null);
+                  setTool("pan");
+                  setDrawFrom(null);
+                }}>
+          {t("tool.export")}
+        </button>
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -289,9 +301,12 @@ export default function App() {
                    grid={grid} selection={selection} drawFromId={drawFrom}
                    drawCable={drawCable} onBbox={selectBbox} onSnapInfo={setSnap}
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection} />
-        {selection && (
+        {selection && !exportOpen && (
           <SidePanel grid={grid} selection={selection} dispatch={dispatch}
                      onClose={() => setSelection(null)} />
+        )}
+        {exportOpen && (
+          <ExportPanel grid={grid} onClose={() => setExportOpen(false)} />
         )}
       </main>
 

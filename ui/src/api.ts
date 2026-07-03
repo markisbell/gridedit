@@ -1,4 +1,5 @@
 import type { OsmArea } from "./types";
+import type { GridformatDoc } from "./export";
 
 const API = "/api";
 
@@ -8,8 +9,42 @@ async function get<T>(path: string): Promise<T> {
   return r.json();
 }
 
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${API}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`POST ${path} -> ${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+export interface CheckResult {
+  echeck: { ok: boolean; checks: { name: string; ok: boolean; detail: string }[] };
+  powerflow: {
+    available: boolean;
+    converged?: boolean;
+    error?: string;
+    vm_min_pu?: number;
+    vm_max_pu?: number;
+    max_line_loading?: number | null;
+    total_peak_mw?: number;
+    trafo_utilization?: number | null;
+  };
+}
+
+export interface ExportResult {
+  saved: string;
+  id: string;
+  filename: string;
+}
+
 export const api = {
   /** Streets + buildings for the bbox (south, west, north, east). */
   osmArea: (s: number, w: number, n: number, e: number) =>
     get<OsmArea>(`/osm?s=${s.toFixed(5)}&w=${w.toFixed(5)}&n=${n.toFixed(5)}&e=${e.toFixed(5)}`),
+  /** gridformat E-Check + peak-load power flow. */
+  check: (doc: GridformatDoc) => post<CheckResult>("/check", doc),
+  /** Save the grid into netzsim's user-grids folder. */
+  exportGrid: (doc: GridformatDoc) => post<ExportResult>("/export", doc),
 };
