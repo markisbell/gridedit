@@ -1,0 +1,102 @@
+# CLAUDE.md — gridedit project context & development state
+
+> Handoff document for future development sessions: what exists, how it fits
+> together, what is verified. Sibling repos: `../gridgen` (gridformat contract
+> + cable catalogs), `../EchtzeitNetzSimulator` (netzsim, consumes the output).
+
+## 1. What this is
+
+**gridedit** is the *manual* gridgen: an interactive LV-grid editor on
+OpenStreetMap, built for education/demos. You draw a real low-voltage grid on
+a real village and hand it to netzsim for live simulation:
+
+1. **Gebiet wählen** — drag a rectangle; streets + buildings come from
+   Overpass (backend proxy, disk cache `./cache/osm`, bbox ≤ 0.001 deg²).
+2. **Station platzieren** — the Ortsnetzstation snaps onto a street;
+   rating 100–1000 kVA (DIN 42500 set), primary 10 or 20 kV.
+3. **Leitung ziehen** — clicks chain cables that route along the street graph
+   (Dijkstra, live dashed preview); the toolbar picker selects the NAYY main
+   cable (4x95…3x240/120) *before* laying; snap ≤ 15 m onto existing nodes
+   closes rings. Esc ladder: finish chain → leave tool → drop selection.
+4. **Schrank setzen** — click a line to split it at that point (cabinet node,
+   both halves inherit the cable) or near a junction to convert it. Delete
+   demotes back to junction (blocked while service drops attach).
+5. **Häuser anschließen** — click a building: service drop (NAYY 4x25…4x95)
+   routes building → street → nearest cabinet; one per building; editable
+   peak kW (default 1.2). Guard: the *line* tool rejects building clicks —
+   houses connect only via cabinets.
+6. **Prüfen & Export** — gridformat **E-Check** + one-shot **pandapower peak
+   solve** (voltage in 230-V base, max line loading, trafo utilisation);
+   download JSON or save into netzsim's `data/user_grids/` where it appears
+   in the grid browser ("Eigene" tab) **without restart**, trafo rating
+   honored via the `trafo: {sn_kva, hv_kv}` extension field.
+
+All milestones M1–M5 of the original roadmap are **done and browser-verified**.
+
+## 2. Layout & architecture
+
+```
+gridedit/
+├── pyproject.toml            # deps fastapi/uvicorn/httpx; [check] = pandapower
+│                             #   (INSTALLED in .venv); pip install -e ../gridgen
+├── src/gridedit/
+│   ├── osm.py                # Overpass fetch_area (UA header!, cache, bbox guard)
+│   ├── gridcheck.py          # run_check (E-Check + peak powerflow), export_grid
+│   ├── api.py                # FastAPI :8010 — /health /osm /check /export
+│   └── main.py               # uvicorn entry (console script `gridedit`)
+└── ui/                       # Vite+React+TS+Leaflet, port 5180, /api→:8010
+    └── src/
+        ├── model.ts          # GridState + reducer, NAYY catalogs (mirror
+        │                     #   gridgen cables.py), TRAFO_KVA, lineOffsets
+        ├── graph.ts          # street graph, snapToStreets, routeOnStreets
+        ├── export.ts         # toGridformat (FORMAT.md §1) + download
+        ├── App.tsx           # tools/selection state, click logic, toolbar
+        └── components/       # EditorMap (Leaflet layers + interactions),
+                              #   SidePanel (station/line/cabinet/service),
+                              #   ExportPanel (Prüfen & Export)
+```
+
+- The **editor model** is client-side only (React reducer); nothing persists
+  except the exported gridformat JSON. Bus order on export: station (slack,
+  bus 0) → backbone/cabinets → houses.
+- **Rendering**: cables sharing a street segment get perpendicular pixel
+  offsets (leaflet-polylineoffset; greedy coloring, n×4 px, magnitudes only —
+  ± of equal size can coincide since offset is direction-relative). The model
+  keeps every cable on the street centerline.
+- **Export dir**: `GRIDEDIT_EXPORT_DIR`, default sibling
+  `../EchtzeitNetzSimulator/data/user_grids`, fallback `./exports`.
+
+## 3. How to run (dev)
+
+```bash
+# backend (once: python -m venv .venv; pip install -e . -e ../gridgen; pip install pandapower)
+.venv/Scripts/python.exe -m gridedit.main          # http://127.0.0.1:8010
+# frontend
+cd ui && npm install && npm run dev                # http://localhost:5180
+```
+netzsim's `.claude/launch.json` has a `gridedit-ui` entry for the preview
+tooling. Kill a stuck port via `Get-NetTCPConnection -LocalPort 8010`.
+
+## 4. Verified / gotchas
+
+- E2E verified in the browser: draw → check (E-Check caught 81-m laterals;
+  PF 230 V / 1.7 % / 0.6 %) → save → netzsim catalog lists `user_…`, converts
+  with the rated trafo, solves. netzsim suite: 67 tests incl. user grids.
+- **Overpass needs the User-Agent header** (else 406) — set in `osm.py`.
+- **Vite full-reloads the page when a newly installed dep is first
+  optimized** — looked like state-wiping bugs during in-browser testing.
+  HMR + Leaflet "map already initialized" console errors are benign.
+- **TS/leaflet augmentation**: extend `PolylineOptions` in a *module* d.ts
+  (`import "leaflet"` first); a script-context `declare module "leaflet"`
+  *replaces* the types and breaks the build.
+- PowerShell 5.1 eats embedded ASCII quotes in `git commit -m` here-strings —
+  use typographic quotes or reword.
+
+## 5. Sensible next steps (not requested yet)
+
+- Normally-open ring ties (`closed: false` in gridformat) for suburban
+  topology; the E-Check already knows the rule.
+- Editor draft save/load (today only the export persists) and undo.
+- Sizing assistance: suggest cable cross-sections from downstream peak
+  (gridgen `pick_cable`), show ampacity headroom per line.
+- MV scope / multiple stations; MATPOWER export lives in gridgen phase 3.
