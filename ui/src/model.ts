@@ -30,7 +30,7 @@ export const DEFAULT_SERVICE_CABLE = "NAYY 4x25";
 export const DEFAULT_PEAK_KW = 1.2;   // diversified household peak, as in gridformat's example
 
 // DIN 42500 distribution transformer sizes (kVA) for the Ortsnetzstation.
-export const TRAFO_KVA = [100, 160, 250, 400, 630];
+export const TRAFO_KVA = [100, 160, 250, 400, 630, 1000];
 export const HV_KV = [10, 20];
 
 export type Tool = "pan" | "area" | "station" | "line" | "cabinet" | "house";
