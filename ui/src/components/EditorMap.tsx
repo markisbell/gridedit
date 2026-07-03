@@ -17,7 +17,7 @@ const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
  *  (3) the drawn grid — station, junctions, cabinets, street-routed cables and
  *  house service drops — with a snap cursor per tool and a dashed route
  *  preview while a line chain is being drawn. */
-export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect }: {
+export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect }: {
   selecting: boolean;
   tool: Tool;
   area: OsmArea | null;
@@ -25,6 +25,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   grid: GridState;
   selection: Selection | null;
   drawFromId: string | null;
+  drawCable: string;
   onBbox: (s: number, w: number, n: number, e: number) => void;
   onSnapInfo: (p: LonLat | null) => void;
   onMapEdit: (p: LonLat, snap: Snap | null) => void;
@@ -47,6 +48,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   gridRef.current = grid;
   const drawFromRef = useRef(drawFromId);
   drawFromRef.current = drawFromId;
+  const drawCableRef = useRef(drawCable);
+  drawCableRef.current = drawCable;
   const onBboxRef = useRef(onBbox);
   onBboxRef.current = onBbox;
   const onSnapRef = useRef(onSnapInfo);
@@ -138,6 +141,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
               color: "#2563eb", weight: 3, dashArray: "6 6", opacity: 0.65, interactive: false,
             }).addTo(map);
           }
+          previewRef.current.setStyle({ weight: widthFor(drawCableRef.current) });
           previewRef.current.setLatLngs(route.geometry.map(ll));
           return;
         }

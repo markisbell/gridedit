@@ -64,6 +64,15 @@ button.on {
   border-color: var(--accent);
 }
 
+.topbar select.cable-pick {
+  font: inherit;
+  color: var(--text);
+  background: #202736;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
 .lang-switch {
   margin-left: auto;
   display: flex;

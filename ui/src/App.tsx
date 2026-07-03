@@ -4,6 +4,7 @@ import { api } from "./api";
 import type { Building, LonLat, OsmArea } from "./types";
 import { buildStreetGraph, routeOnStreets, snapToStreets, type Snap } from "./graph";
 import {
+  DEFAULT_CABLE, DEFAULT_SERVICE_CABLE, MAIN_CABLES, SERVICE_CABLES,
   emptyGrid, gridReducer, nearestNode, newId, polyLen, snapToGridLines,
   type Selection, type Tool,
 } from "./model";
@@ -24,6 +25,8 @@ export default function App() {
   const [grid, dispatch] = useReducer(gridReducer, emptyGrid);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [drawFrom, setDrawFrom] = useState<string | null>(null);
+  const [drawCable, setDrawCable] = useState(DEFAULT_CABLE);          // laid by the line tool
+  const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
 
   const graph = useMemo(() => {
     if (!area) return null;
@@ -130,7 +133,7 @@ export default function App() {
       dispatch({
         type: "addLine", from: drawFrom, toId,
         toPos: target ? undefined : sn.point,
-        geometry: route.geometry, lengthM: route.lengthM,
+        geometry: route.geometry, lengthM: route.lengthM, cable: drawCable,
       });
       setDrawFrom(toId);                                    // keep chaining
       return;
@@ -208,6 +211,7 @@ export default function App() {
     dispatch({
       type: "connectHouse", buildingId: b.id, nodeId: newId("h"), center: b.center,
       cabinetId: best.cabinetId, geometry: best.geometry, lengthM: best.lengthM,
+      cable: serviceCable,
     });
   };
 
@@ -250,6 +254,26 @@ export default function App() {
                 onClick={() => toggleTool("house")}>
           {t("tool.house")}
         </button>
+        {tool === "line" && (
+          <select className="cable-pick" title={t("panel.cable")} value={drawCable}
+                  onChange={(e) => setDrawCable(e.target.value)}>
+            {MAIN_CABLES.map((c) => (
+              <option key={c.type} value={c.type}>
+                {c.type} · {Math.round(c.imax * 1000)} A
+              </option>
+            ))}
+          </select>
+        )}
+        {tool === "house" && (
+          <select className="cable-pick" title={t("panel.cable")} value={serviceCable}
+                  onChange={(e) => setServiceCable(e.target.value)}>
+            {SERVICE_CABLES.map((c) => (
+              <option key={c.type} value={c.type}>
+                {c.type} · {Math.round(c.imax * 1000)} A
+              </option>
+            ))}
+          </select>
+        )}
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -263,7 +287,7 @@ export default function App() {
       <main className="content">
         <EditorMap selecting={tool === "area"} tool={tool} area={area} graph={graph}
                    grid={grid} selection={selection} drawFromId={drawFrom}
-                   onBbox={selectBbox} onSnapInfo={setSnap}
+                   drawCable={drawCable} onBbox={selectBbox} onSnapInfo={setSnap}
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection} />
         {selection && (
           <SidePanel grid={grid} selection={selection} dispatch={dispatch}

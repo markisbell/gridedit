@@ -81,14 +81,14 @@ export type GridAction =
   | { type: "reset" }
   | { type: "placeStation"; pos: LonLat }
   | { type: "setTrafo"; sKva?: number; hvKv?: number }
-  | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number }
+  | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number; cable: string }
   | { type: "setCable"; id: string; cable?: string; parallel?: number }
   | { type: "deleteLine"; id: string }
   | { type: "deleteStation" }
   | { type: "splitLine"; lineId: string; nodeId: string; pos: LonLat; geomA: LonLat[]; geomB: LonLat[]; lenA: number; lenB: number }
   | { type: "cabinetAtNode"; nodeId: string }
   | { type: "demoteCabinet"; nodeId: string }
-  | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number }
+  | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number; cable: string }
   | { type: "setHousePeak"; nodeId: string; peakKw: number };
 
 const servicesAt = (g: GridState, nodeId: string) =>
@@ -113,7 +113,7 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       if (!nodes[a.toId]) return g;
       const line: GridLine = {
         id: newId("l"), from: a.from, to: a.toId,
-        geometry: a.geometry, lengthM: a.lengthM, cable: DEFAULT_CABLE, parallel: 1, role: "main",
+        geometry: a.geometry, lengthM: a.lengthM, cable: a.cable, parallel: 1, role: "main",
       };
       return { ...g, nodes, lines: [...g.lines, line] };
     }
@@ -169,7 +169,7 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       const drop: GridLine = {
         id: newId("l"), from: a.cabinetId, to: a.nodeId,
         geometry: a.geometry, lengthM: a.lengthM,
-        cable: DEFAULT_SERVICE_CABLE, parallel: 1, role: "service",
+        cable: a.cable, parallel: 1, role: "service",
       };
       return { ...g, nodes: { ...g.nodes, [a.nodeId]: house }, lines: [...g.lines, drop] };
     }
