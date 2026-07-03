@@ -12,6 +12,8 @@ const en = {
     reset: "New area",
     station: "Place station",
     line: "Draw line",
+    cabinet: "Place cabinet",
+    house: "Connect houses",
   },
   hint: {
     placeStation: "Click a street position for the substation.",
@@ -21,6 +23,11 @@ const en = {
     noRoute: "No street route found to this point.",
     needStation: "Place the substation first.",
     stationLocked: "Lines exist — the station can no longer be moved.",
+    cabinet: "Click a line — near a node, that node becomes the cabinet.",
+    cabinetMiss: "No line nearby.",
+    houseClick: "Click a building — it connects to the nearest cabinet.",
+    houseDupe: "Building is already connected.",
+    houseNoCabinet: "Place a cable cabinet first.",
   },
   panel: {
     station: "Substation",
@@ -32,9 +39,14 @@ const en = {
     length: "Length",
     delete: "Delete",
     deleteStationHint: "Only removable while no lines exist.",
+    cabinet: "Cable cabinet",
+    houses: "Service connections",
+    service: "Service connection",
+    peak: "Peak load (kW)",
+    deleteCabinetHint: "Delete the service connections first.",
   },
   summary: {
-    grid: "{{kva}} kVA · {{lines}} lines · {{len}} m cable",
+    grid: "{{kva}} kVA · {{lines}} lines · {{len}} m cable · {{cabinets}} cabinets · {{houses}} houses",
   },
   status: {
     idle: "Zoom to a village, then select the editing area.",
@@ -55,6 +67,8 @@ const de: typeof en = {
     reset: "Neues Gebiet",
     station: "Station platzieren",
     line: "Leitung ziehen",
+    cabinet: "Schrank setzen",
+    house: "Häuser anschließen",
   },
   hint: {
     placeStation: "Ortsnetzstation auf eine Straße setzen (klicken).",
@@ -64,6 +78,11 @@ const de: typeof en = {
     noRoute: "Keine Straßenroute zu diesem Punkt gefunden.",
     needStation: "Zuerst die Ortsnetzstation platzieren.",
     stationLocked: "Es gibt schon Leitungen — die Station kann nicht mehr verschoben werden.",
+    cabinet: "Auf eine Leitung klicken — nahe einem Knoten wird dieser zum Schrank.",
+    cabinetMiss: "Keine Leitung in der Nähe.",
+    houseClick: "Gebäude anklicken — Anschluss an den nächstgelegenen Schrank.",
+    houseDupe: "Gebäude ist bereits angeschlossen.",
+    houseNoCabinet: "Zuerst einen Kabelverteilerschrank setzen.",
   },
   panel: {
     station: "Ortsnetzstation",
@@ -75,9 +94,14 @@ const de: typeof en = {
     length: "Länge",
     delete: "Löschen",
     deleteStationHint: "Nur entfernbar, solange keine Leitungen existieren.",
+    cabinet: "Kabelverteilerschrank",
+    houses: "Hausanschlüsse",
+    service: "Hausanschluss",
+    peak: "Spitzenlast (kW)",
+    deleteCabinetHint: "Erst die Hausanschlüsse löschen.",
   },
   summary: {
-    grid: "{{kva}} kVA · {{lines}} Leitungen · {{len}} m Kabel",
+    grid: "{{kva}} kVA · {{lines}} Leitungen · {{len}} m Kabel · {{cabinets}} Schränke · {{houses}} Häuser",
   },
   status: {
     idle: "Zu einem Ort zoomen, dann das Bearbeitungsgebiet wählen.",

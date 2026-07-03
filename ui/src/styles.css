@@ -156,7 +156,8 @@ button.on {
   color: var(--muted);
 }
 
-.sidepanel select {
+.sidepanel select,
+.sidepanel input {
   font: inherit;
   color: var(--text);
   background: #202736;

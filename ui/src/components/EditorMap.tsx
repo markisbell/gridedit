@@ -1,21 +1,23 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import type { OsmArea, LonLat } from "../types";
+import type { OsmArea, LonLat, Building } from "../types";
 import { snapToStreets, routeOnStreets, type StreetGraph, type Snap } from "../graph";
-import { widthFor, type GridState, type Selection, type Tool } from "../model";
+import { nearestNode, snapToGridLines, widthFor, type GridState, type Selection, type Tool } from "../model";
 
 const TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
 const CABLE_COLOR = "#1d4ed8";
 const SELECT_COLOR = "#f2ae00";   // netzsim station amber
+const CABINET_COLOR = "#15803d";  // netzsim cabinet green
 
 const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
 
 /** The editing canvas: a Leaflet map with (1) drag-a-rectangle area selection,
- *  (2) the loaded area as faint streets + building footprints, and (3) the
- *  drawn grid — station, junctions, street-routed cables — with a live snap
- *  cursor and a dashed route preview while a line chain is being drawn. */
-export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, onBbox, onSnapInfo, onStreetClick, onSelect }: {
+ *  (2) the loaded area as faint streets + clickable building footprints, and
+ *  (3) the drawn grid — station, junctions, cabinets, street-routed cables and
+ *  house service drops — with a snap cursor per tool and a dashed route
+ *  preview while a line chain is being drawn. */
+export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect }: {
   selecting: boolean;
   tool: Tool;
   area: OsmArea | null;
@@ -25,7 +27,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   drawFromId: string | null;
   onBbox: (s: number, w: number, n: number, e: number) => void;
   onSnapInfo: (p: LonLat | null) => void;
-  onStreetClick: (s: Snap | null) => void;
+  onMapEdit: (p: LonLat, snap: Snap | null) => void;
+  onBuilding: (b: Building) => void;
   onSelect: (s: Selection | null) => void;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -48,8 +51,10 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   onBboxRef.current = onBbox;
   const onSnapRef = useRef(onSnapInfo);
   onSnapRef.current = onSnapInfo;
-  const onStreetClickRef = useRef(onStreetClick);
-  onStreetClickRef.current = onStreetClick;
+  const onMapEditRef = useRef(onMapEdit);
+  onMapEditRef.current = onMapEdit;
+  const onBuildingRef = useRef(onBuilding);
+  onBuildingRef.current = onBuilding;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
@@ -70,6 +75,22 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       previewRef.current?.remove();
       previewRef.current = null;
     };
+    const showSnapMarker = (p: LonLat | null) => {
+      if (p) {
+        if (!snapRef.current) {
+          snapRef.current = L.circleMarker(ll(p), {
+            radius: 5, color: "#2563eb", weight: 2, fillColor: "#7fd1ff", fillOpacity: 0.9,
+            interactive: false,
+          }).addTo(map);
+        } else {
+          snapRef.current.setLatLng(ll(p));
+        }
+      } else {
+        snapRef.current?.remove();
+        snapRef.current = null;
+      }
+      onSnapRef.current(p);
+    };
 
     // rectangle selection: mousedown -> drag -> mouseup while select mode is on
     let start: L.LatLng | null = null;
@@ -83,51 +104,45 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     });
     map.on("mousemove", (e: L.LeafletMouseEvent) => {
       if (start && rect) rect.setBounds(L.latLngBounds(start, e.latlng));
-      // snap cursor + route preview, only while an editing tool is active
       const g = graphRef.current;
       const tl = toolRef.current;
-      if (g && !start && (tl === "station" || tl === "line")) {
-        const snap = snapToStreets(g, [e.latlng.lng, e.latlng.lat], 30);
-        if (snap) {
-          if (!snapRef.current) {
-            snapRef.current = L.circleMarker(ll(snap.point), {
-              radius: 5, color: "#2563eb", weight: 2, fillColor: "#7fd1ff", fillOpacity: 0.9,
-              interactive: false,
-            }).addTo(map);
-          } else {
-            snapRef.current.setLatLng(ll(snap.point));
-          }
-          onSnapRef.current(snap.point);
-        } else {
-          snapRef.current?.remove();
-          snapRef.current = null;
-          onSnapRef.current(null);
-        }
-        // dashed preview of the street route from the chain's last node
-        const df = drawFromRef.current;
-        const fromNode = df ? gridRef.current.nodes[df] : null;
-        if (tl === "line" && snap && fromNode) {
-          const fs = snapToStreets(g, fromNode.pos, 30);
-          const route = fs ? routeOnStreets(g, fs, snap) : null;
-          if (route) {
-            if (!previewRef.current) {
-              previewRef.current = L.polyline([], {
-                color: "#2563eb", weight: 3, dashArray: "6 6", opacity: 0.65, interactive: false,
-              }).addTo(map);
-            }
-            previewRef.current.setLatLngs(route.geometry.map(ll));
-          } else {
-            clearPreview();
-          }
-        } else {
-          clearPreview();
-        }
-      } else if (snapRef.current || previewRef.current) {
-        snapRef.current?.remove();
-        snapRef.current = null;
+      const p: LonLat = [e.latlng.lng, e.latlng.lat];
+      if (!g || start || (tl !== "station" && tl !== "line" && tl !== "cabinet")) {
+        if (snapRef.current) showSnapMarker(null);
         clearPreview();
-        onSnapRef.current(null);
+        return;
       }
+      if (tl === "cabinet") {
+        // snap onto drawn lines, or an existing junction that would convert
+        const gr = gridRef.current;
+        const near = nearestNode(gr, p, g.toM, 15);
+        const target = near && near.kind === "junction"
+          ? near.pos
+          : snapToGridLines(gr.lines, p, g.toM, 20)?.point ?? null;
+        showSnapMarker(target);
+        clearPreview();
+        return;
+      }
+      // station / line: snap onto streets
+      const snap = snapToStreets(g, p, 30);
+      showSnapMarker(snap?.point ?? null);
+      // dashed preview of the street route from the chain's last node
+      const df = drawFromRef.current;
+      const fromNode = df ? gridRef.current.nodes[df] : null;
+      if (tl === "line" && snap && fromNode) {
+        const fs = snapToStreets(g, fromNode.pos, 30);
+        const route = fs ? routeOnStreets(g, fs, snap) : null;
+        if (route) {
+          if (!previewRef.current) {
+            previewRef.current = L.polyline([], {
+              color: "#2563eb", weight: 3, dashArray: "6 6", opacity: 0.65, interactive: false,
+            }).addTo(map);
+          }
+          previewRef.current.setLatLngs(route.geometry.map(ll));
+          return;
+        }
+      }
+      clearPreview();
     });
     map.on("mouseup", (e: L.LeafletMouseEvent) => {
       if (!start || !rect) return;
@@ -139,26 +154,27 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       onBboxRef.current(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
     });
 
-    // editing clicks (station placement, line chaining)
+    // editing clicks (station placement, line chaining, cabinet placement)
     map.on("click", (e: L.LeafletMouseEvent) => {
       if (selectingRef.current) return;
       const tl = toolRef.current;
-      if (tl !== "station" && tl !== "line") return;
+      if (tl !== "station" && tl !== "line" && tl !== "cabinet") return;
       const g = graphRef.current;
       if (!g) return;
-      onStreetClickRef.current(snapToStreets(g, [e.latlng.lng, e.latlng.lat], 30));
+      const p: LonLat = [e.latlng.lng, e.latlng.lat];
+      onMapEditRef.current(p, snapToStreets(g, p, 30));
     });
 
     return () => { map.remove(); mapRef.current = null; };
   }, []);
 
-  // selection mode / editing tools: crosshair cursor
+  // editing tools: crosshair cursor
   useEffect(() => {
     const el = mapRef.current?.getContainer();
-    if (el) el.style.cursor = selecting || tool === "station" || tool === "line" ? "crosshair" : "";
+    if (el) el.style.cursor = selecting || tool !== "pan" ? "crosshair" : "";
   }, [selecting, tool]);
 
-  // render the loaded area: streets faint, buildings as footprints
+  // render the loaded area: streets faint, buildings as clickable footprints
   useEffect(() => {
     const layer = areaLayerRef.current;
     const map = mapRef.current;
@@ -170,10 +186,12 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     previewRef.current = null;
     if (!area) return;
     for (const b of area.buildings) {
-      L.polygon(b.outline.map(ll), {
+      const pg = L.polygon(b.outline.map(ll), {
         color: "#8a93a3", weight: 0.6, fillColor: "#b7bfcc", fillOpacity: 0.45,
-        interactive: false,
       }).addTo(layer);
+      pg.on("click", () => {
+        if (toolRef.current === "house") onBuildingRef.current(b);
+      });
     }
     for (const st of area.streets) {
       L.polyline(st.nodes.map(ll), {
@@ -184,17 +202,21 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     map.fitBounds(L.latLngBounds([s, w], [n, e]).pad(0.05));
   }, [area]);
 
-  // render the drawn grid: cables, junctions, the station
+  // render the drawn grid: cables, service drops, junctions, cabinets, station
   useEffect(() => {
     const layer = gridLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
-    for (const line of grid.lines) {
+    const ordered = [                                   // service drops under the mains
+      ...grid.lines.filter((l) => l.role === "service"),
+      ...grid.lines.filter((l) => l.role === "main"),
+    ];
+    for (const line of ordered) {
       const sel = selection?.kind === "line" && selection.id === line.id;
       const pl = L.polyline(line.geometry.map(ll), {
         color: sel ? SELECT_COLOR : CABLE_COLOR,
-        weight: widthFor(line.cable) + (sel ? 1.5 : 0),
-        opacity: 0.95,
+        weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
+        opacity: line.role === "service" ? 0.8 : 0.95,
       }).addTo(layer);
       pl.on("click", (ev) => {
         if (toolRef.current !== "pan") return;   // in draw mode the map click handles it
@@ -205,11 +227,28 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     for (const nd of Object.values(grid.nodes)) {
       if (nd.id === grid.stationId) continue;
       const active = nd.id === drawFromId;
-      L.circleMarker(ll(nd.pos), {
-        radius: active ? 6 : 4,
-        color: active ? SELECT_COLOR : CABLE_COLOR,
-        weight: 2, fillColor: "#ffffff", fillOpacity: 1, interactive: false,
-      }).addTo(layer);
+      if (nd.kind === "cabinet") {
+        const sel = selection?.kind === "cabinet" && selection.id === nd.id;
+        const cm = L.circleMarker(ll(nd.pos), {
+          radius: sel || active ? 8 : 6,
+          color: sel || active ? SELECT_COLOR : CABINET_COLOR,
+          weight: 2.5, fillColor: "#86efac", fillOpacity: 1,
+        }).addTo(layer);
+        cm.on("click", (ev) => {
+          const tl = toolRef.current;
+          if (tl === "pan") {
+            L.DomEvent.stopPropagation(ev);
+            onSelectRef.current({ kind: "cabinet", id: nd.id });
+          }
+          // in line/house mode the bubbled map click / building click handles it
+        });
+      } else {
+        L.circleMarker(ll(nd.pos), {
+          radius: nd.kind === "house" ? 3 : active ? 6 : 4,
+          color: active ? SELECT_COLOR : CABLE_COLOR,
+          weight: 2, fillColor: "#ffffff", fillOpacity: 1, interactive: false,
+        }).addTo(layer);
+      }
     }
     if (grid.stationId && grid.nodes[grid.stationId]) {
       const st = grid.nodes[grid.stationId];
@@ -225,7 +264,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
           onSelectRef.current({ kind: "station" });
         } else if (tl === "line") {
           const g = graphRef.current;   // start/close a chain at the station
-          if (g) onStreetClickRef.current(snapToStreets(g, st.pos, 30));
+          if (g) onMapEditRef.current(st.pos, snapToStreets(g, st.pos, 30));
         }
       });
     }

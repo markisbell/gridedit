@@ -17,28 +17,41 @@ export const MAIN_CABLES: Cable[] = [
   { type: "NAYY 3x185/95", r: 0.164, x: 0.077, imax: 0.333 },
   { type: "NAYY 3x240/120", r: 0.125, x: 0.077, imax: 0.39 },
 ];
+// House-connection catalogue (gridgen SERVICE_CATALOG).
+export const SERVICE_CABLES: Cable[] = [
+  { type: "NAYY 4x25", r: 1.2, x: 0.082, imax: 0.107 },
+  { type: "NAYY 4x35", r: 0.868, x: 0.082, imax: 0.129 },
+  { type: "NAYY 4x50", r: 0.641, x: 0.082, imax: 0.153 },
+  { type: "NAYY 4x70", r: 0.443, x: 0.08, imax: 0.188 },
+  { type: "NAYY 4x95", r: 0.32, x: 0.08, imax: 0.225 },
+];
 export const DEFAULT_CABLE = "NAYY 4x150";
+export const DEFAULT_SERVICE_CABLE = "NAYY 4x25";
+export const DEFAULT_PEAK_KW = 1.2;   // diversified household peak, as in gridformat's example
 
 // DIN 42500 distribution transformer sizes (kVA) for the Ortsnetzstation.
 export const TRAFO_KVA = [100, 160, 250, 400, 630];
 export const HV_KV = [10, 20];
 
-export type Tool = "pan" | "area" | "station" | "line";
+export type Tool = "pan" | "area" | "station" | "line" | "cabinet" | "house";
 
 export interface GridNode {
   id: string;
-  pos: LonLat;             // snapped onto a street
-  kind: "station" | "junction";
+  pos: LonLat;             // snapped onto a street (houses: the building center)
+  kind: "station" | "junction" | "cabinet" | "house";
+  buildingId?: number;     // houses: which OSM building this connects
+  peakKw?: number;         // houses: diversified peak load
 }
 
 export interface GridLine {
   id: string;
   from: string;            // node ids
-  to: string;
+  to: string;              // service lines: `to` is always the house node
   geometry: LonLat[];      // street-routed polyline
   lengthM: number;
-  cable: string;           // type in MAIN_CABLES
+  cable: string;           // type in MAIN_CABLES / SERVICE_CABLES (by role)
   parallel: number;
+  role: "main" | "service";
 }
 
 export interface GridState {
@@ -48,7 +61,10 @@ export interface GridState {
   trafo: { sKva: number; hvKv: number };
 }
 
-export type Selection = { kind: "station" } | { kind: "line"; id: string };
+export type Selection =
+  | { kind: "station" }
+  | { kind: "line"; id: string }
+  | { kind: "cabinet"; id: string };
 
 const makeEmpty = (): GridState => ({
   nodes: {},
@@ -68,7 +84,15 @@ export type GridAction =
   | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number }
   | { type: "setCable"; id: string; cable?: string; parallel?: number }
   | { type: "deleteLine"; id: string }
-  | { type: "deleteStation" };
+  | { type: "deleteStation" }
+  | { type: "splitLine"; lineId: string; nodeId: string; pos: LonLat; geomA: LonLat[]; geomB: LonLat[]; lenA: number; lenB: number }
+  | { type: "cabinetAtNode"; nodeId: string }
+  | { type: "demoteCabinet"; nodeId: string }
+  | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number }
+  | { type: "setHousePeak"; nodeId: string; peakKw: number };
+
+const servicesAt = (g: GridState, nodeId: string) =>
+  g.lines.filter((l) => l.role === "service" && (l.from === nodeId || l.to === nodeId));
 
 export function gridReducer(g: GridState, a: GridAction): GridState {
   switch (a.type) {
@@ -89,7 +113,7 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       if (!nodes[a.toId]) return g;
       const line: GridLine = {
         id: newId("l"), from: a.from, to: a.toId,
-        geometry: a.geometry, lengthM: a.lengthM, cable: DEFAULT_CABLE, parallel: 1,
+        geometry: a.geometry, lengthM: a.lengthM, cable: DEFAULT_CABLE, parallel: 1, role: "main",
       };
       return { ...g, nodes, lines: [...g.lines, line] };
     }
@@ -112,6 +136,48 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       delete nodes[g.stationId];
       return { ...g, stationId: null, nodes };
     }
+    case "splitLine": {
+      const idx = g.lines.findIndex((l) => l.id === a.lineId);
+      if (idx < 0 || g.lines[idx].role !== "main" || g.nodes[a.nodeId]) return g;
+      const orig = g.lines[idx];
+      const partA: GridLine = { ...orig, id: newId("l"), to: a.nodeId, geometry: a.geomA, lengthM: a.lenA };
+      const partB: GridLine = { ...orig, id: newId("l"), from: a.nodeId, geometry: a.geomB, lengthM: a.lenB };
+      const lines = [...g.lines];
+      lines.splice(idx, 1, partA, partB);
+      return {
+        ...g, lines,
+        nodes: { ...g.nodes, [a.nodeId]: { id: a.nodeId, pos: a.pos, kind: "cabinet" } },
+      };
+    }
+    case "cabinetAtNode": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "junction") return g;
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, kind: "cabinet" } } };
+    }
+    case "demoteCabinet": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "cabinet" || servicesAt(g, a.nodeId).length) return g;
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, kind: "junction" } } };
+    }
+    case "connectHouse": {
+      if (!g.nodes[a.cabinetId] || g.nodes[a.nodeId]) return g;
+      if (Object.values(g.nodes).some((n) => n.buildingId === a.buildingId)) return g;
+      const house: GridNode = {
+        id: a.nodeId, pos: a.center, kind: "house",
+        buildingId: a.buildingId, peakKw: DEFAULT_PEAK_KW,
+      };
+      const drop: GridLine = {
+        id: newId("l"), from: a.cabinetId, to: a.nodeId,
+        geometry: a.geometry, lengthM: a.lengthM,
+        cable: DEFAULT_SERVICE_CABLE, parallel: 1, role: "service",
+      };
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: house }, lines: [...g.lines, drop] };
+    }
+    case "setHousePeak": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "house") return g;
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, peakKw: a.peakKw } } };
+    }
   }
 }
 
@@ -123,6 +189,7 @@ export function nearestNode(
   let best: GridNode | null = null;
   let bd = Infinity;
   for (const nd of Object.values(g.nodes)) {
+    if (nd.kind === "house") continue;
     const nm = toM(nd.pos);
     const d = Math.hypot(nm[0] - pm[0], nm[1] - pm[1]);
     if (d < bd) { bd = d; best = nd; }
@@ -130,8 +197,61 @@ export function nearestNode(
   return bd <= maxM ? best : null;
 }
 
-/** Map line weight by cable cross-section (bigger cable = thicker line). */
-export const widthFor = (cable: string): number => {
+export interface GridSnap {
+  lineId: string;
+  point: LonLat;
+  distM: number;
+  vi: number;     // geometry vertex index the hit segment starts at
+}
+
+/** Nearest point on any drawn MAIN line's geometry (for cabinet placement). */
+export function snapToGridLines(
+  lines: GridLine[], p: LonLat, toM: (q: LonLat) => [number, number], maxM: number,
+): GridSnap | null {
+  const pm = toM(p);
+  let best: GridSnap | null = null;
+  let bd2 = Infinity;
+  for (const line of lines) {
+    if (line.role !== "main") continue;
+    for (let i = 0; i < line.geometry.length - 1; i++) {
+      const a = line.geometry[i];
+      const b = line.geometry[i + 1];
+      const am = toM(a);
+      const bm = toM(b);
+      const dx = bm[0] - am[0];
+      const dy = bm[1] - am[1];
+      const L2 = dx * dx + dy * dy;
+      const t = L2 === 0 ? 0
+        : Math.max(0, Math.min(1, ((pm[0] - am[0]) * dx + (pm[1] - am[1]) * dy) / L2));
+      const cx = am[0] + t * dx;
+      const cy = am[1] + t * dy;
+      const d2 = (pm[0] - cx) ** 2 + (pm[1] - cy) ** 2;
+      if (d2 < bd2) {
+        bd2 = d2;
+        best = {
+          lineId: line.id, vi: i, distM: Math.sqrt(d2),
+          point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+        };
+      }
+    }
+  }
+  return best && best.distM <= maxM ? best : null;
+}
+
+/** Metric length of a lon/lat polyline. */
+export function polyLen(geom: LonLat[], toM: (q: LonLat) => [number, number]): number {
+  let len = 0;
+  for (let i = 0; i < geom.length - 1; i++) {
+    const a = toM(geom[i]);
+    const b = toM(geom[i + 1]);
+    len += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  return len;
+}
+
+/** Map line weight: mains by cable cross-section, service drops thin. */
+export const widthFor = (cable: string, role: "main" | "service" = "main"): number => {
+  if (role === "service") return 1.5;
   const i = MAIN_CABLES.findIndex((c) => c.type === cable);
   return 2 + (i < 0 ? 1 : i) * 0.6;
 };

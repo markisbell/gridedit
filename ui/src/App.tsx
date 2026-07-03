@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "./api";
-import type { LonLat, OsmArea } from "./types";
+import type { Building, LonLat, OsmArea } from "./types";
 import { buildStreetGraph, routeOnStreets, snapToStreets, type Snap } from "./graph";
-import { emptyGrid, gridReducer, nearestNode, newId, type Selection, type Tool } from "./model";
+import {
+  emptyGrid, gridReducer, nearestNode, newId, polyLen, snapToGridLines,
+  type Selection, type Tool,
+} from "./model";
 import EditorMap from "./components/EditorMap";
 import SidePanel from "./components/SidePanel";
 
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
+const CABINET_SNAP_M = 20;
+const HOUSE_STUB_M = 120; // how far a building center may sit from the street
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -25,6 +30,12 @@ export default function App() {
     const [s, , n] = area.bbox;
     return buildStreetGraph(area.streets, (s + n) / 2);
   }, [area]);
+
+  const cabinets = useMemo(
+    () => Object.values(grid.nodes).filter((n) => n.kind === "cabinet"), [grid]);
+  const houses = useMemo(
+    () => Object.values(grid.nodes).filter((n) => n.kind === "house"), [grid]);
+  const mains = useMemo(() => grid.lines.filter((l) => l.role === "main"), [grid]);
 
   // transient hints fade out on their own
   useEffect(() => {
@@ -71,13 +82,13 @@ export default function App() {
     }
   };
 
-  const onStreetClick = (sn: Snap | null) => {
+  const onMapEdit = (p: LonLat, sn: Snap | null) => {
     if (!graph) return;
-    if (!sn) {
-      setHint(t("hint.offStreet"));
-      return;
-    }
     if (tool === "station") {
+      if (!sn) {
+        setHint(t("hint.offStreet"));
+        return;
+      }
       if (grid.stationId && grid.lines.length) {
         setHint(t("hint.stationLocked"));
         return;
@@ -87,37 +98,113 @@ export default function App() {
       setSelection({ kind: "station" });
       return;
     }
-    if (tool !== "line") return;
-    if (!grid.stationId) {
-      setHint(t("hint.needStation"));
+    if (tool === "line") {
+      if (!sn) {
+        setHint(t("hint.offStreet"));
+        return;
+      }
+      if (!grid.stationId) {
+        setHint(t("hint.needStation"));
+        return;
+      }
+      const near = nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M);
+      if (!drawFrom) {
+        if (near) setDrawFrom(near.id);
+        else setHint(t("hint.lineStart"));
+        return;
+      }
+      const fromNode = grid.nodes[drawFrom];
+      if (!fromNode) {
+        setDrawFrom(null);
+        return;
+      }
+      const fromSnap = snapToStreets(graph, fromNode.pos, 30);
+      const target = near && near.id !== drawFrom ? near : null;
+      const toSnap = target ? snapToStreets(graph, target.pos, 30) : sn;
+      const route = fromSnap && toSnap ? routeOnStreets(graph, fromSnap, toSnap) : null;
+      if (!route) {
+        setHint(t("hint.noRoute"));
+        return;
+      }
+      const toId = target ? target.id : newId("n");
+      dispatch({
+        type: "addLine", from: drawFrom, toId,
+        toPos: target ? undefined : sn.point,
+        geometry: route.geometry, lengthM: route.lengthM,
+      });
+      setDrawFrom(toId);                                    // keep chaining
       return;
     }
-    const near = nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M);
-    if (!drawFrom) {
-      if (near) setDrawFrom(near.id);
-      else setHint(t("hint.lineStart"));
+    if (tool === "cabinet") {
+      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M);
+      if (near?.kind === "junction") {
+        dispatch({ type: "cabinetAtNode", nodeId: near.id });
+        setSelection({ kind: "cabinet", id: near.id });
+        return;
+      }
+      const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M);
+      const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
+      if (!gs || !line) {
+        setHint(t("hint.cabinetMiss"));
+        return;
+      }
+      const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
+      const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
+      const nodeId = newId("c");
+      dispatch({
+        type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
+        geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
+      });
+      setSelection({ kind: "cabinet", id: nodeId });
+    }
+  };
+
+  const onBuilding = (b: Building) => {
+    if (!graph || tool !== "house") return;
+    if (Object.values(grid.nodes).some((n) => n.buildingId === b.id)) {
+      setHint(t("hint.houseDupe"));
       return;
     }
-    const fromNode = grid.nodes[drawFrom];
-    if (!fromNode) {
-      setDrawFrom(null);
+    if (!cabinets.length) {
+      setHint(t("hint.houseNoCabinet"));
       return;
     }
-    const fromSnap = snapToStreets(graph, fromNode.pos, 30);
-    const target = near && near.id !== drawFrom ? near : null;
-    const toSnap = target ? snapToStreets(graph, target.pos, 30) : sn;
-    const route = fromSnap && toSnap ? routeOnStreets(graph, fromSnap, toSnap) : null;
-    if (!route) {
+    const hSnap = snapToStreets(graph, b.center, HOUSE_STUB_M);
+    if (!hSnap) {
+      setHint(t("hint.offStreet"));
+      return;
+    }
+    const cm = graph.toM(b.center);
+    const sm = graph.toM(hSnap.point);
+    const stubM = Math.hypot(sm[0] - cm[0], sm[1] - cm[1]);
+    let best: { cabinetId: string; geometry: LonLat[]; lengthM: number } | null = null;
+    for (const cab of cabinets) {
+      const cSnap = snapToStreets(graph, cab.pos, 30);
+      if (!cSnap) continue;
+      const route = routeOnStreets(graph, hSnap, cSnap);
+      let geometry: LonLat[];
+      let lengthM: number;
+      if (route) {
+        geometry = [b.center, ...route.geometry];
+        lengthM = stubM + route.lengthM;
+      } else {
+        // routeOnStreets is null for unreachable AND for (near-)identical points
+        const km = graph.toM(cSnap.point);
+        const d = Math.hypot(km[0] - sm[0], km[1] - sm[1]);
+        if (d > 1) continue;
+        geometry = [b.center, cab.pos];
+        lengthM = stubM + d;
+      }
+      if (!best || lengthM < best.lengthM) best = { cabinetId: cab.id, geometry, lengthM };
+    }
+    if (!best) {
       setHint(t("hint.noRoute"));
       return;
     }
-    const toId = target ? target.id : newId("n");
     dispatch({
-      type: "addLine", from: drawFrom, toId,
-      toPos: target ? undefined : sn.point,
-      geometry: route.geometry, lengthM: route.lengthM,
+      type: "connectHouse", buildingId: b.id, nodeId: newId("h"), center: b.center,
+      cabinetId: best.cabinetId, geometry: best.geometry, lengthM: best.lengthM,
     });
-    setDrawFrom(toId);                                      // keep chaining
   };
 
   const totalLen = grid.lines.reduce((s, l) => s + l.lengthM, 0);
@@ -125,6 +212,8 @@ export default function App() {
     : tool === "area" ? t("tool.selecting")
     : tool === "station" ? t("hint.placeStation")
     : tool === "line" ? (drawFrom ? t("hint.lineNext") : t("hint.lineStart"))
+    : tool === "cabinet" ? t("hint.cabinet")
+    : tool === "house" ? t("hint.houseClick")
     : phase === "loading" ? t("status.loading")
     : phase === "loaded" && area ? t("status.loaded", {
         streets: area.streets.length, buildings: area.buildings.length,
@@ -149,6 +238,14 @@ export default function App() {
                 onClick={() => toggleTool("line")}>
           {t("tool.line")}
         </button>
+        <button className={tool === "cabinet" ? "on" : ""} disabled={!mains.length}
+                onClick={() => toggleTool("cabinet")}>
+          {t("tool.cabinet")}
+        </button>
+        <button className={tool === "house" ? "on" : ""} disabled={!cabinets.length}
+                onClick={() => toggleTool("house")}>
+          {t("tool.house")}
+        </button>
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -163,7 +260,7 @@ export default function App() {
         <EditorMap selecting={tool === "area"} tool={tool} area={area} graph={graph}
                    grid={grid} selection={selection} drawFromId={drawFrom}
                    onBbox={selectBbox} onSnapInfo={setSnap}
-                   onStreetClick={onStreetClick} onSelect={setSelection} />
+                   onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection} />
         {selection && (
           <SidePanel grid={grid} selection={selection} dispatch={dispatch}
                      onClose={() => setSelection(null)} />
@@ -175,7 +272,8 @@ export default function App() {
         {grid.stationId && (
           <span className="muted">
             {t("summary.grid", {
-              kva: grid.trafo.sKva, lines: grid.lines.length, len: Math.round(totalLen),
+              kva: grid.trafo.sKva, lines: mains.length, len: Math.round(totalLen),
+              cabinets: cabinets.length, houses: houses.length,
             })}
           </span>
         )}
