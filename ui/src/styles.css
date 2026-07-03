@@ -101,3 +101,92 @@ button.on {
 }
 
 .statusbar .muted { color: var(--muted); }
+
+/* --- drawn grid --- */
+
+.station-marker {
+  width: 16px;
+  height: 16px;
+  background: #f2ae00;
+  border: 2px solid #7c5800;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.15);
+}
+
+.station-marker.sel,
+.station-marker.active {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.55);
+}
+
+/* --- element config panel --- */
+
+.sidepanel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 250px;
+  z-index: 1100;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.sp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sp-close {
+  padding: 0 7px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.sidepanel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sidepanel select {
+  font: inherit;
+  color: var(--text);
+  background: #202736;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.sp-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sp-row span:last-child { color: var(--text); }
+
+.sp-note {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+button.danger {
+  border-color: #7f1d1d;
+  color: #fca5a5;
+}
+
+button.danger:hover:not(:disabled) { background: #3f1a1a; }
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
