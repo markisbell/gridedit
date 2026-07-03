@@ -160,6 +160,10 @@ export default function App() {
   };
 
   const onBuilding = (b: Building) => {
+    if (tool === "line") {                 // main lines never terminate at a house
+      setHint(t("hint.lineToHouse"));
+      return;
+    }
     if (!graph || tool !== "house") return;
     if (Object.values(grid.nodes).some((n) => n.buildingId === b.id)) {
       setHint(t("hint.houseDupe"));

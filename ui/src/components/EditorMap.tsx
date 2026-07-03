@@ -189,8 +189,16 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       const pg = L.polygon(b.outline.map(ll), {
         color: "#8a93a3", weight: 0.6, fillColor: "#b7bfcc", fillOpacity: 0.45,
       }).addTo(layer);
-      pg.on("click", () => {
-        if (toolRef.current === "house") onBuildingRef.current(b);
+      pg.on("click", (ev) => {
+        const tl = toolRef.current;
+        if (tl === "house") {
+          onBuildingRef.current(b);
+        } else if (tl === "line") {
+          // a main line must not terminate at a house — houses connect via a
+          // cabinet (house tool); swallow the click so no segment is drawn
+          L.DomEvent.stopPropagation(ev);
+          onBuildingRef.current(b);
+        }
       });
     }
     for (const st of area.streets) {

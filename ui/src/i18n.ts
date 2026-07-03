@@ -28,6 +28,7 @@ const en = {
     houseClick: "Click a building — it connects to the nearest cabinet.",
     houseDupe: "Building is already connected.",
     houseNoCabinet: "Place a cable cabinet first.",
+    lineToHouse: "Houses connect via a cable cabinet — place a cabinet first, then use “Connect houses”.",
   },
   panel: {
     station: "Substation",
@@ -83,6 +84,7 @@ const de: typeof en = {
     houseClick: "Gebäude anklicken — Anschluss an den nächstgelegenen Schrank.",
     houseDupe: "Gebäude ist bereits angeschlossen.",
     houseNoCabinet: "Zuerst einen Kabelverteilerschrank setzen.",
+    lineToHouse: "Häuser werden über einen Kabelverteilerschrank angeschlossen — erst Schrank setzen, dann „Häuser anschließen“.",
   },
   panel: {
     station: "Ortsnetzstation",
