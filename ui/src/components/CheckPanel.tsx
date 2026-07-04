@@ -6,13 +6,45 @@ import type { GridState } from "../model";
 
 const V_BASE = 230; // display phase voltage like netzsim, not p.u.
 
+// The backend delivers failure details as fixed-format English strings
+// (gridformat check.py); translate the known patterns for the German UI.
+const DETAIL_DE: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^slack_bus=(-?\d+), (\d+) slack buses$/, (m) => `slack_bus=${m[1]}, ${m[2]} Slack-Knoten`],
+  [/^no valid slack to test from$/, () => "keine gültige Einspeisung zum Prüfen"],
+  [/^(\d+) bus\(es\) islanded from the slack$/, (m) => `${m[1]} Knoten ohne Verbindung zur Einspeisung`],
+  [/^(\d+) consumer\(s\) not on a cabinet, e\.g\. (.+)$/, (m) => `${m[1]} Verbraucher nicht am Kabelverteiler, z. B. ${m[2]}`],
+  [/^(\d+) cabinet\(s\) split the main line; (\d+) energised loop\(s\)$/,
+   (m) => `${m[1]} Verzweigung(en) im Hauptkabel; ${m[2]} geschlossene(r) Ring(e)`],
+  [/^(\d+) lines vs (\d+) expected; (\d+) open ties$/,
+   (m) => `${m[1]} Leitungen statt ${m[2]} erwartet; ${m[3]} offene Trennstelle(n)`],
+  [/^(\d+) energised loop\(s\)$/, (m) => `${m[1]} geschlossene(r) Ring(e)`],
+  [/^feeders close enough to ring, but no open tie$/,
+   () => "Stränge nah genug für einen Ring, aber keine offene Trennstelle"],
+  [/^feeders close enough to mesh, but no closed tie$/,
+   () => "Stränge nah genug zum Vermaschen, aber keine geschlossene Querverbindung"],
+  [/^(\d+) line\(s\) without a cable type$/, (m) => `${m[1]} Leitung(en) ohne Kabeltyp`],
+  [/^some lines lack a geometry polyline$/, () => "einigen Leitungen fehlt die Geometrie"],
+  [/^(\d+) line\(s\) with bad length\/impedance\/rating$/,
+   (m) => `${m[1]} Leitung(en) mit unplausibler Länge/Impedanz/Belastbarkeit`],
+  [/^median lateral (\d+) m \(cap ~30 m\); max (\d+) m — lay main cable nearer those consumers$/,
+   (m) => `mittlerer Hausanschluss ${m[1]} m (Richtwert ~30 m); max. ${m[2]} m — Hauptkabel näher an die Verbraucher legen`],
+];
+
+const detailDe = (detail: string): string => {
+  for (const [re, fmt] of DETAIL_DE) {
+    const m = detail.match(re);
+    if (m) return fmt(m);
+  }
+  return detail;
+};
+
 /** Plausibilität prüfen: runs the structural E-Check + peak power flow on the
  *  backend as soon as the panel opens — one report per station part. */
 export default function CheckPanel({ grid, onClose }: {
   grid: GridState;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [busy, setBusy] = useState(true);
   const [results, setResults] = useState<{ name: string; result: CheckResult; mvKv?: number }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -67,8 +99,12 @@ export default function CheckPanel({ grid, onClose }: {
             <ul className="check-list">
               {result.echeck.checks.map((c) => (
                 <li key={c.name} className={c.ok ? "ok" : "bad"}>
-                  {c.ok ? "✓" : "✗"} {c.name}
-                  {c.detail && <span className="muted"> — {c.detail}</span>}
+                  {c.ok ? "✓" : "✗"} {t(`checks.${c.name}`, { defaultValue: c.name })}
+                  {c.detail && (
+                    <span className="muted">
+                      {" — "}{i18n.language === "de" ? detailDe(c.detail) : c.detail}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
