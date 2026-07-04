@@ -64,6 +64,42 @@ button.on {
   border-color: var(--accent);
 }
 
+.menu-tab {
+  position: relative;
+}
+
+.menu-tab .caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 1300;
+  min-width: 260px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.menu-list button {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1250;
+}
+
 .topbar select.cable-pick {
   font: inherit;
   color: var(--text);

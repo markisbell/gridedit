@@ -10,9 +10,11 @@ import {
   type Selection, type Tool,
 } from "./model";
 import { fromGridformat } from "./export";
+import CheckPanel from "./components/CheckPanel";
 import EditorMap from "./components/EditorMap";
 import ExportPanel from "./components/ExportPanel";
 import LoadPanel from "./components/LoadPanel";
+import MenuTab from "./components/MenuTab";
 import SidePanel from "./components/SidePanel";
 
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
@@ -33,8 +35,8 @@ export default function App() {
   const [drawFrom, setDrawFrom] = useState<string | null>(null);
   const [drawCable, setDrawCable] = useState(DEFAULT_CABLE);          // laid by the line tool
   const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
-  const [exportOpen, setExportOpen] = useState(false);
-  const [loadOpen, setLoadOpen] = useState(false);
+  const [openPanel, setOpenPanel] = useState<"load" | "check" | "export" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"area" | "net" | "edit" | null>(null);
 
   const graph = useMemo(() => {
     if (!area) return null;
@@ -56,17 +58,19 @@ export default function App() {
     return () => clearTimeout(id);
   }, [hint]);
 
-  // Escape: finish the line chain, then leave the tool, then drop the selection
+  // Escape ladder: menu -> panel -> line chain -> tool -> selection
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (drawFrom) setDrawFrom(null);
+      if (openMenu) setOpenMenu(null);
+      else if (openPanel) setOpenPanel(null);
+      else if (drawFrom) setDrawFrom(null);
       else if (tool !== "pan") setTool("pan");
       else setSelection(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawFrom, tool]);
+  }, [drawFrom, tool, openMenu, openPanel]);
 
   // Entf/Delete removes the selected element — same rules as the panel button
   useEffect(() => {
@@ -106,8 +110,14 @@ export default function App() {
     setTool(tool === tl ? "pan" : tl);
     setDrawFrom(null);
     setSelection(null);
-    setExportOpen(false);
-    setLoadOpen(false);
+    setOpenPanel(null);
+  };
+
+  const showPanel = (p: "load" | "check" | "export") => {
+    setOpenPanel(p);
+    setTool("pan");
+    setDrawFrom(null);
+    setSelection(null);
   };
 
   const onLoadDoc = async (doc: unknown, sourceName: string): Promise<boolean> => {
@@ -330,8 +340,7 @@ export default function App() {
       setSelection(null);
       return;
     }
-    setExportOpen(false);
-    setLoadOpen(false);
+    setOpenPanel(null);
     setSelection({ kind: "multi", nodeIds, lineIds });
   };
 
@@ -425,27 +434,42 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <span className="brand">{t("app.title")}</span>
-        <button className={tool === "area" ? "primary on" : "primary"}
-                onClick={() => toggleTool("area")}>
-          {tool === "area" ? t("tool.cancel")
-            : area ? t("tool.reset") : t("tool.selectArea")}
-        </button>
-        <button className={tool === "station" ? "on" : ""} disabled={phase !== "loaded"}
-                onClick={() => toggleTool("station")}>
-          {t("tool.station")}
-        </button>
-        <button className={tool === "line" ? "on" : ""} disabled={!stations.length}
-                onClick={() => toggleTool("line")}>
-          {t("tool.line")}
-        </button>
-        <button className={tool === "cabinet" ? "on" : ""} disabled={!mains.length}
-                onClick={() => toggleTool("cabinet")}>
-          {t("tool.cabinet")}
-        </button>
-        <button className={tool === "house" ? "on" : ""} disabled={!cabinets.length}
-                onClick={() => toggleTool("house")}>
-          {t("tool.house")}
-        </button>
+        {openMenu && <div className="menu-overlay" onClick={() => setOpenMenu(null)} />}
+        <MenuTab label={t("menu.area")} active={tool === "area"}
+                 open={openMenu === "area"} onClose={() => setOpenMenu(null)}
+                 onToggle={() => setOpenMenu(openMenu === "area" ? null : "area")}
+                 items={[
+                   {
+                     label: tool === "area" ? t("tool.cancel")
+                       : area ? t("tool.reset") : t("tool.selectArea"),
+                     onClick: () => toggleTool("area"),
+                   },
+                 ]} />
+        <MenuTab label={t("menu.net")} active={openPanel !== null}
+                 open={openMenu === "net"} onClose={() => setOpenMenu(null)}
+                 onToggle={() => setOpenMenu(openMenu === "net" ? null : "net")}
+                 items={[
+                   { label: t("tool.load"), disabled: phase === "loading",
+                     active: openPanel === "load", onClick: () => showPanel("load") },
+                   { label: t("tool.check"), disabled: !stations.length || !grid.lines.length,
+                     active: openPanel === "check", onClick: () => showPanel("check") },
+                   { label: t("tool.export"), disabled: !stations.length || !grid.lines.length,
+                     active: openPanel === "export", onClick: () => showPanel("export") },
+                 ]} />
+        <MenuTab label={t("menu.edit")}
+                 active={tool === "station" || tool === "line" || tool === "cabinet" || tool === "house"}
+                 open={openMenu === "edit"} onClose={() => setOpenMenu(null)}
+                 onToggle={() => setOpenMenu(openMenu === "edit" ? null : "edit")}
+                 items={[
+                   { label: t("tool.station"), disabled: phase !== "loaded",
+                     active: tool === "station", onClick: () => toggleTool("station") },
+                   { label: t("tool.line"), disabled: !stations.length,
+                     active: tool === "line", onClick: () => toggleTool("line") },
+                   { label: t("tool.cabinet"), disabled: !mains.length,
+                     active: tool === "cabinet", onClick: () => toggleTool("cabinet") },
+                   { label: t("tool.house"), disabled: !cabinets.length,
+                     active: tool === "house", onClick: () => toggleTool("house") },
+                 ]} />
         {tool === "line" && (
           <select className="cable-pick" title={t("panel.cable")} value={drawCable}
                   onChange={(e) => setDrawCable(e.target.value)}>
@@ -466,26 +490,6 @@ export default function App() {
             ))}
           </select>
         )}
-        <button className={loadOpen ? "on" : ""} disabled={phase === "loading"}
-                onClick={() => {
-                  setLoadOpen(!loadOpen);
-                  setExportOpen(false);
-                  setSelection(null);
-                  setTool("pan");
-                  setDrawFrom(null);
-                }}>
-          {t("tool.load")}
-        </button>
-        <button className={exportOpen ? "on" : ""} disabled={!stations.length || !grid.lines.length}
-                onClick={() => {
-                  setExportOpen(!exportOpen);
-                  setLoadOpen(false);
-                  setSelection(null);
-                  setTool("pan");
-                  setDrawFrom(null);
-                }}>
-          {t("tool.export")}
-        </button>
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -502,15 +506,18 @@ export default function App() {
                    drawCable={drawCable} onBbox={selectBbox} onSnapInfo={setSnap}
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection}
                    onBoxSelect={onBoxSelect} />
-        {selection && !exportOpen && (
+        {selection && !openPanel && (
           <SidePanel grid={grid} selection={selection} dispatch={dispatch}
                      onClose={() => setSelection(null)} />
         )}
-        {exportOpen && (
-          <ExportPanel grid={grid} onClose={() => setExportOpen(false)} />
+        {openPanel === "export" && (
+          <ExportPanel grid={grid} onClose={() => setOpenPanel(null)} />
         )}
-        {loadOpen && (
-          <LoadPanel onLoad={onLoadDoc} onClose={() => setLoadOpen(false)} />
+        {openPanel === "check" && (
+          <CheckPanel grid={grid} onClose={() => setOpenPanel(null)} />
+        )}
+        {openPanel === "load" && (
+          <LoadPanel onLoad={onLoadDoc} onClose={() => setOpenPanel(null)} />
         )}
       </main>
 
