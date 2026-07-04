@@ -4,8 +4,9 @@ import { api } from "./api";
 import type { Building, LonLat, OsmArea } from "./types";
 import { buildStreetGraph, routeOnStreets, snapToStreets, type Snap } from "./graph";
 import {
-  DEFAULT_CABLE, DEFAULT_SERVICE_CABLE, MAIN_CABLES, SERVICE_CABLES,
+  DEFAULT_CABLE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
   emptyGrid, gridReducer, nearestNode, newId, polyLen, snapToGridLines,
+  stationOf, stationsOf,
   type Selection, type Tool,
 } from "./model";
 import EditorMap from "./components/EditorMap";
@@ -36,6 +37,7 @@ export default function App() {
     return buildStreetGraph(area.streets, (s + n) / 2);
   }, [area]);
 
+  const stations = useMemo(() => stationsOf(grid), [grid]);
   const cabinets = useMemo(
     () => Object.values(grid.nodes).filter((n) => n.kind === "cabinet"), [grid]);
   const houses = useMemo(
@@ -96,26 +98,27 @@ export default function App() {
       return Math.hypot(bm[0] - am[0], bm[1] - am[1]);
     };
     if (tool === "station") {
-      if (grid.stationId && grid.lines.length) {
-        setHint(t("hint.stationLocked"));
-        return;
-      }
       const pos = free ? p : sn?.point;   // Ctrl -> exactly where clicked
       if (!pos) {
         setHint(t("hint.offStreet"));
         return;
       }
-      dispatch({ type: "placeStation", pos });
+      const id = newId("s");
+      dispatch({ type: "placeStation", id, pos });
       setTool("pan");
-      setSelection({ kind: "station" });
+      setSelection({ kind: "station", id });
       return;
     }
     if (tool === "line") {
-      if (!grid.stationId) {
+      if (!stations.length) {
         setHint(t("hint.needStation"));
         return;
       }
-      const near = nearestNode(grid, free ? p : sn?.point ?? p, graph.toM, NODE_JOIN_M);
+      // node lookup: what's under the cursor wins; only then the snapped street
+      // point (a free-placed node can sit just off a street — the raw position
+      // must find it even when the click would snap away from it)
+      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M)
+        ?? (!free && sn ? nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M) : null);
       if (!drawFrom) {
         if (near) setDrawFrom(near.id);
         else setHint(t("hint.lineStart"));
@@ -127,6 +130,15 @@ export default function App() {
         return;
       }
       const target = near && near.id !== drawFrom ? near : null;
+      if (target) {
+        // the one hard rule: grids of different substations stay separate
+        const sa = stationOf(grid, drawFrom);
+        const sb = stationOf(grid, target.id);
+        if (sa && sb && sa !== sb) {
+          setHint(t("hint.crossStation"));
+          return;
+        }
+      }
       let geometry: LonLat[];
       let lengthM: number;
       let newPos: LonLat | undefined;
@@ -272,7 +284,7 @@ export default function App() {
                 onClick={() => toggleTool("station")}>
           {t("tool.station")}
         </button>
-        <button className={tool === "line" ? "on" : ""} disabled={!grid.stationId}
+        <button className={tool === "line" ? "on" : ""} disabled={!stations.length}
                 onClick={() => toggleTool("line")}>
           {t("tool.line")}
         </button>
@@ -304,7 +316,7 @@ export default function App() {
             ))}
           </select>
         )}
-        <button className={exportOpen ? "on" : ""} disabled={!grid.stationId || !grid.lines.length}
+        <button className={exportOpen ? "on" : ""} disabled={!stations.length || !grid.lines.length}
                 onClick={() => {
                   setExportOpen(!exportOpen);
                   setSelection(null);
@@ -339,10 +351,12 @@ export default function App() {
 
       <footer className="statusbar">
         <span>{status}</span>
-        {grid.stationId && (
+        {stations.length > 0 && (
           <span className="muted">
             {t("summary.grid", {
-              kva: grid.trafo.sKva, lines: mains.length, len: Math.round(totalLen),
+              stations: stations.length,
+              kva: stations.reduce((s, n) => s + (n.trafo ?? DEFAULT_TRAFO).sKva, 0),
+              lines: mains.length, len: Math.round(totalLen),
               cabinets: cabinets.length, houses: houses.length,
             })}
           </span>

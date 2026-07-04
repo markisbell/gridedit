@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import {
-  HV_KV, MAIN_CABLES, SERVICE_CABLES, TRAFO_KVA,
+  DEFAULT_TRAFO, HV_KV, MAIN_CABLES, SERVICE_CABLES, TRAFO_KVA,
   type GridAction, type GridState, type Selection,
 } from "../model";
 
@@ -16,8 +16,10 @@ export default function SidePanel({ grid, selection, dispatch, onClose }: {
   const { t } = useTranslation();
 
   if (selection.kind === "station") {
-    if (!grid.stationId) return null;
-    const locked = grid.lines.length > 0;
+    const node = grid.nodes[selection.id];
+    if (!node || node.kind !== "station") return null;
+    const trafo = node.trafo ?? DEFAULT_TRAFO;
+    const locked = grid.lines.some((l) => l.from === node.id || l.to === node.id);
     return (
       <div className="sidepanel">
         <div className="sp-head">
@@ -26,20 +28,20 @@ export default function SidePanel({ grid, selection, dispatch, onClose }: {
         </div>
         <label>
           {t("panel.rating")}
-          <select value={grid.trafo.sKva}
-                  onChange={(e) => dispatch({ type: "setTrafo", sKva: +e.target.value })}>
+          <select value={trafo.sKva}
+                  onChange={(e) => dispatch({ type: "setTrafo", nodeId: node.id, sKva: +e.target.value })}>
             {TRAFO_KVA.map((v) => <option key={v} value={v}>{v} kVA</option>)}
           </select>
         </label>
         <label>
           {t("panel.hv")}
-          <select value={grid.trafo.hvKv}
-                  onChange={(e) => dispatch({ type: "setTrafo", hvKv: +e.target.value })}>
+          <select value={trafo.hvKv}
+                  onChange={(e) => dispatch({ type: "setTrafo", nodeId: node.id, hvKv: +e.target.value })}>
             {HV_KV.map((v) => <option key={v} value={v}>{v} kV / 0,4 kV</option>)}
           </select>
         </label>
         <button className="danger" disabled={locked}
-                onClick={() => { dispatch({ type: "deleteStation" }); onClose(); }}>
+                onClick={() => { dispatch({ type: "deleteStation", nodeId: node.id }); onClose(); }}>
           {t("panel.delete")}
         </button>
         {locked && <div className="sp-note">{t("panel.deleteStationHint")}</div>}

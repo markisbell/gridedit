@@ -32,6 +32,7 @@ export const DEFAULT_PEAK_KW = 1.2;   // diversified household peak, as in gridf
 // DIN 42500 distribution transformer sizes (kVA) for the Ortsnetzstation.
 export const TRAFO_KVA = [100, 160, 250, 400, 630, 1000];
 export const HV_KV = [10, 20];
+export const DEFAULT_TRAFO = { sKva: 400, hvKv: 20 };
 
 export type Tool = "pan" | "area" | "station" | "line" | "cabinet" | "house";
 
@@ -41,6 +42,7 @@ export interface GridNode {
   kind: "station" | "junction" | "cabinet" | "house";
   buildingId?: number;     // houses: which OSM building this connects
   peakKw?: number;         // houses: diversified peak load
+  trafo?: { sKva: number; hvKv: number };   // stations: the chosen unit
 }
 
 export interface GridLine {
@@ -57,34 +59,54 @@ export interface GridLine {
 export interface GridState {
   nodes: Record<string, GridNode>;
   lines: GridLine[];
-  stationId: string | null;
-  trafo: { sKva: number; hvKv: number };
 }
 
 export type Selection =
-  | { kind: "station" }
+  | { kind: "station"; id: string }
   | { kind: "line"; id: string }
   | { kind: "cabinet"; id: string };
 
-const makeEmpty = (): GridState => ({
-  nodes: {},
-  lines: [],
-  stationId: null,
-  trafo: { sKva: 400, hvKv: 20 },
-});
+const makeEmpty = (): GridState => ({ nodes: {}, lines: [] });
 export const emptyGrid = makeEmpty();
+
+export const stationsOf = (g: GridState): GridNode[] =>
+  Object.values(g.nodes).filter((n) => n.kind === "station");
+
+/** The station whose grid `nodeId` belongs to (BFS over all lines), or null
+ *  for a floating component. Two different results = two separate grids that
+ *  must never be connected. */
+export function stationOf(g: GridState, nodeId: string): string | null {
+  const adj = new Map<string, string[]>();
+  for (const l of g.lines) {
+    (adj.get(l.from) ?? adj.set(l.from, []).get(l.from)!).push(l.to);
+    (adj.get(l.to) ?? adj.set(l.to, []).get(l.to)!).push(l.from);
+  }
+  const seen = new Set([nodeId]);
+  const stack = [nodeId];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (g.nodes[n]?.kind === "station") return n;
+    for (const m of adj.get(n) ?? []) {
+      if (!seen.has(m)) {
+        seen.add(m);
+        stack.push(m);
+      }
+    }
+  }
+  return null;
+}
 
 let seq = 0;
 export const newId = (prefix: string) => `${prefix}${++seq}`;
 
 export type GridAction =
   | { type: "reset" }
-  | { type: "placeStation"; pos: LonLat }
-  | { type: "setTrafo"; sKva?: number; hvKv?: number }
+  | { type: "placeStation"; id: string; pos: LonLat }
+  | { type: "setTrafo"; nodeId: string; sKva?: number; hvKv?: number }
   | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number; cable: string }
   | { type: "setCable"; id: string; cable?: string; parallel?: number }
   | { type: "deleteLine"; id: string }
-  | { type: "deleteStation" }
+  | { type: "deleteStation"; nodeId: string }
   | { type: "splitLine"; lineId: string; nodeId: string; pos: LonLat; geomA: LonLat[]; geomB: LonLat[]; lenA: number; lenB: number }
   | { type: "cabinetAtNode"; nodeId: string }
   | { type: "demoteCabinet"; nodeId: string }
@@ -99,12 +121,17 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
     case "reset":
       return makeEmpty();
     case "placeStation": {
-      if (g.stationId && g.lines.length) return g;   // locked once lines exist
-      const id = g.stationId ?? newId("s");
-      return { ...g, stationId: id, nodes: { ...g.nodes, [id]: { id, pos: a.pos, kind: "station" } } };
+      if (g.nodes[a.id]) return g;
+      const node: GridNode = { id: a.id, pos: a.pos, kind: "station", trafo: { ...DEFAULT_TRAFO } };
+      return { ...g, nodes: { ...g.nodes, [a.id]: node } };
     }
-    case "setTrafo":
-      return { ...g, trafo: { sKva: a.sKva ?? g.trafo.sKva, hvKv: a.hvKv ?? g.trafo.hvKv } };
+    case "setTrafo": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "station") return g;
+      const cur = nd.trafo ?? DEFAULT_TRAFO;
+      const trafo = { sKva: a.sKva ?? cur.sKva, hvKv: a.hvKv ?? cur.hvKv };
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, trafo } } };
+    }
     case "addLine": {
       if (!g.nodes[a.from]) return g;
       const nodes = a.toPos
@@ -127,14 +154,16 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       const lines = g.lines.filter((l) => l.id !== a.id);
       const used = new Set(lines.flatMap((l) => [l.from, l.to]));
       const nodes = Object.fromEntries(
-        Object.entries(g.nodes).filter(([id]) => id === g.stationId || used.has(id)));
+        Object.entries(g.nodes).filter(([id, n]) => n.kind === "station" || used.has(id)));
       return { ...g, lines, nodes };
     }
     case "deleteStation": {
-      if (g.lines.length || !g.stationId) return g;
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "station") return g;
+      if (g.lines.some((l) => l.from === a.nodeId || l.to === a.nodeId)) return g;
       const nodes = { ...g.nodes };
-      delete nodes[g.stationId];
-      return { ...g, stationId: null, nodes };
+      delete nodes[a.nodeId];
+      return { ...g, nodes };
     }
     case "splitLine": {
       const idx = g.lines.findIndex((l) => l.id === a.lineId);

@@ -12,12 +12,19 @@ a real village and hand it to netzsim for live simulation:
 
 1. **Gebiet wählen** — drag a rectangle; streets + buildings come from
    Overpass (backend proxy, disk cache `./cache/osm`, bbox ≤ 0.001 deg²).
-2. **Station platzieren** — the Ortsnetzstation snaps onto a street;
-   rating 100–1000 kVA (DIN 42500 set), primary 10 or 20 kV.
+2. **Station platzieren** — the Ortsnetzstation snaps onto a street (or is
+   placed freely with Ctrl); rating 100–1000 kVA (DIN 42500 set), primary 10
+   or 20 kV, **per station**. Multiple stations are allowed; each spans its
+   own island and the ONE hard rule is that two stations' grids must never be
+   connected (`stationOf` BFS guard, hint on violation). Deleting a station
+   requires no attached lines.
 3. **Leitung ziehen** — clicks chain cables that route along the street graph
    (Dijkstra, live dashed preview); the toolbar picker selects the NAYY main
    cable (4x95…3x240/120) *before* laying; snap ≤ 15 m onto existing nodes
    closes rings. Esc ladder: finish chain → leave tool → drop selection.
+   **Ctrl held = free placement**: amber cursor at the raw position, straight
+   segment exactly where clicked; releasing Ctrl snaps back to streets.
+   Continuing from an off-street node connects straight back to the street.
 4. **Schrank setzen** — click a line to split it at that point (cabinet node,
    both halves inherit the cable) or near a junction to convert it. Delete
    demotes back to junction (blocked while service drops attach).
@@ -29,7 +36,10 @@ a real village and hand it to netzsim for live simulation:
    solve** (voltage in 230-V base, max line loading, trafo utilisation);
    download JSON or save into netzsim's `data/user_grids/` where it appears
    in the grid browser ("Eigene" tab) **without restart**, trafo rating
-   honored via the `trafo: {sn_kva, hv_kv}` extension field.
+   honored via the `trafo: {sn_kva, hv_kv}` extension field. With several
+   stations the drawing exports as **one gridformat doc per station
+   component** (`<name>-1`, `-2`, …; gridformat has exactly one slack);
+   components without a station are warned about and skipped.
 
 All milestones M1–M5 of the original roadmap are **done and browser-verified**.
 

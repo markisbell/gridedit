@@ -32,6 +32,7 @@ const en = {
     save: "Save to netzsim",
     saved: "Saved: {{id}} — appears in netzsim's grid catalog",
     failed: "Error: {{msg}}",
+    orphans: "{{n}} element(s) belong to no substation — they will NOT be exported.",
   },
   hint: {
     placeStation: "Click a street position for the substation (hold Ctrl to place freely).",
@@ -39,8 +40,8 @@ const en = {
     lineNext: "Click to route the next segment along the streets (Ctrl = straight, free placement) — Esc finishes.",
     offStreet: "No street nearby — click closer to a street.",
     noRoute: "No street route found to this point.",
-    needStation: "Place the substation first.",
-    stationLocked: "Lines exist — the station can no longer be moved.",
+    needStation: "Place a substation first.",
+    crossStation: "Grids of different substations must not be connected.",
     cabinet: "Click a line — near a node, that node becomes the cabinet.",
     cabinetMiss: "No line nearby.",
     houseClick: "Click a building — it connects to the nearest cabinet.",
@@ -57,7 +58,7 @@ const en = {
     parallel: "Parallel cables",
     length: "Length",
     delete: "Delete",
-    deleteStationHint: "Only removable while no lines exist.",
+    deleteStationHint: "Only removable while no lines attach to it.",
     cabinet: "Cable cabinet",
     houses: "Service connections",
     service: "Service connection",
@@ -65,7 +66,7 @@ const en = {
     deleteCabinetHint: "Delete the service connections first.",
   },
   summary: {
-    grid: "{{kva}} kVA · {{lines}} lines · {{len}} m cable · {{cabinets}} cabinets · {{houses}} houses",
+    grid: "{{stations}} station(s) · Σ {{kva}} kVA · {{lines}} lines · {{len}} m cable · {{cabinets}} cabinets · {{houses}} houses",
   },
   status: {
     idle: "Zoom to a village, then select the editing area.",
@@ -106,6 +107,7 @@ const de: typeof en = {
     save: "In netzsim speichern",
     saved: "Gespeichert: {{id}} — erscheint im netzsim-Netzkatalog",
     failed: "Fehler: {{msg}}",
+    orphans: "{{n}} Element(e) gehören zu keiner Station — sie werden NICHT exportiert.",
   },
   hint: {
     placeStation: "Ortsnetzstation auf eine Straße setzen (Strg gedrückt = frei platzieren).",
@@ -113,8 +115,8 @@ const de: typeof en = {
     lineNext: "Klicken setzt das nächste Segment entlang der Straßen (Strg = gerade, frei) — Esc beendet.",
     offStreet: "Keine Straße in der Nähe — näher an eine Straße klicken.",
     noRoute: "Keine Straßenroute zu diesem Punkt gefunden.",
-    needStation: "Zuerst die Ortsnetzstation platzieren.",
-    stationLocked: "Es gibt schon Leitungen — die Station kann nicht mehr verschoben werden.",
+    needStation: "Zuerst eine Ortsnetzstation platzieren.",
+    crossStation: "Netze verschiedener Ortsnetzstationen dürfen nicht verbunden werden.",
     cabinet: "Auf eine Leitung klicken — nahe einem Knoten wird dieser zum Schrank.",
     cabinetMiss: "Keine Leitung in der Nähe.",
     houseClick: "Gebäude anklicken — Anschluss an den nächstgelegenen Schrank.",
@@ -131,7 +133,7 @@ const de: typeof en = {
     parallel: "Parallelkabel",
     length: "Länge",
     delete: "Löschen",
-    deleteStationHint: "Nur entfernbar, solange keine Leitungen existieren.",
+    deleteStationHint: "Nur entfernbar, solange keine Leitungen angeschlossen sind.",
     cabinet: "Kabelverteilerschrank",
     houses: "Hausanschlüsse",
     service: "Hausanschluss",
@@ -139,7 +141,7 @@ const de: typeof en = {
     deleteCabinetHint: "Erst die Hausanschlüsse löschen.",
   },
   summary: {
-    grid: "{{kva}} kVA · {{lines}} Leitungen · {{len}} m Kabel · {{cabinets}} Schränke · {{houses}} Häuser",
+    grid: "{{stations}} Station(en) · Σ {{kva}} kVA · {{lines}} Leitungen · {{len}} m Kabel · {{cabinets}} Schränke · {{houses}} Häuser",
   },
   status: {
     idle: "Zu einem Ort zoomen, dann das Bearbeitungsgebiet wählen.",

@@ -274,7 +274,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       });
     }
     for (const nd of Object.values(grid.nodes)) {
-      if (nd.id === grid.stationId) continue;
+      if (nd.kind === "station") continue;
       const active = nd.id === drawFromId;
       if (nd.kind === "cabinet") {
         const sel = selection?.kind === "cabinet" && selection.id === nd.id;
@@ -299,20 +299,20 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
         }).addTo(layer);
       }
     }
-    if (grid.stationId && grid.nodes[grid.stationId]) {
-      const st = grid.nodes[grid.stationId];
+    for (const st of Object.values(grid.nodes)) {
+      if (st.kind !== "station") continue;
       const cls = "station-marker"
-        + (selection?.kind === "station" ? " sel" : "")
-        + (grid.stationId === drawFromId ? " active" : "");
+        + (selection?.kind === "station" && selection.id === st.id ? " sel" : "")
+        + (st.id === drawFromId ? " active" : "");
       const mk = L.marker(ll(st.pos), {
         icon: L.divIcon({ className: "", html: `<div class="${cls}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       }).addTo(layer);
       mk.on("click", () => {
         const tl = toolRef.current;
         if (tl === "pan") {
-          onSelectRef.current({ kind: "station" });
+          onSelectRef.current({ kind: "station", id: st.id });
         } else if (tl === "line") {
-          const g = graphRef.current;   // start/close a chain at the station
+          const g = graphRef.current;   // start/close a chain at this station
           if (g) onMapEditRef.current(st.pos, snapToStreets(g, st.pos, 30), false);
         }
       });
