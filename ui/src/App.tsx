@@ -68,6 +68,37 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawFrom, tool]);
 
+  // Entf/Delete removes the selected element — same rules as the panel button
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const active = document.activeElement;
+      if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
+      if (!selection) return;
+      if (selection.kind === "line") {
+        dispatch({ type: "deleteLine", id: selection.id });
+        setSelection(null);
+      } else if (selection.kind === "cabinet") {
+        if (grid.lines.some((l) => l.role === "service"
+            && (l.from === selection.id || l.to === selection.id))) {
+          setHint(t("panel.deleteCabinetHint"));
+          return;
+        }
+        dispatch({ type: "demoteCabinet", nodeId: selection.id });
+        setSelection(null);
+      } else if (selection.kind === "station") {
+        if (grid.lines.some((l) => l.from === selection.id || l.to === selection.id)) {
+          setHint(t("panel.deleteStationHint"));
+          return;
+        }
+        dispatch({ type: "deleteStation", nodeId: selection.id });
+        setSelection(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selection, grid, t]);
+
   const toggleTool = (tl: Tool) => {
     setTool(tool === tl ? "pan" : tl);
     setDrawFrom(null);
