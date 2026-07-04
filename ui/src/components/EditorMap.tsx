@@ -316,13 +316,19 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     for (const line of ordered) {
       const sel = (selection?.kind === "line" && selection.id === line.id)
         || !!multiLines?.has(line.id);
-      const pl = L.polyline(line.geometry.map(ll), {
+      const offset = line.role === "main" ? offsets.get(line.id) ?? 0 : 0;
+      L.polyline(line.geometry.map(ll), {
         color: sel ? SELECT_COLOR : CABLE_COLOR,
         weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
         opacity: line.role === "service" ? 0.8 : 0.95,
-        offset: line.role === "main" ? offsets.get(line.id) ?? 0 : 0,
+        offset,
+        interactive: false,
       }).addTo(layer);
-      pl.on("click", (ev) => {
+      // an invisible fat twin carries the clicks — thin cables are hard to hit
+      const hit = L.polyline(line.geometry.map(ll), {
+        color: "#000", opacity: 0, weight: 14, offset,
+      }).addTo(layer);
+      hit.on("click", (ev) => {
         if (toolRef.current !== "pan") return;   // in draw mode the map click handles it
         L.DomEvent.stopPropagation(ev);
         onSelectRef.current({ kind: "line", id: line.id });
