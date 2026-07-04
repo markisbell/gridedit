@@ -9,8 +9,10 @@ import {
   stationOf, stationsOf,
   type Selection, type Tool,
 } from "./model";
+import { fromGridformat } from "./export";
 import EditorMap from "./components/EditorMap";
 import ExportPanel from "./components/ExportPanel";
+import LoadPanel from "./components/LoadPanel";
 import SidePanel from "./components/SidePanel";
 
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
@@ -32,6 +34,7 @@ export default function App() {
   const [drawCable, setDrawCable] = useState(DEFAULT_CABLE);          // laid by the line tool
   const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
   const [exportOpen, setExportOpen] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(false);
 
   const graph = useMemo(() => {
     if (!area) return null;
@@ -70,6 +73,37 @@ export default function App() {
     setDrawFrom(null);
     setSelection(null);
     setExportOpen(false);
+    setLoadOpen(false);
+  };
+
+  const onLoadDoc = async (doc: unknown, sourceName: string): Promise<boolean> => {
+    let part: ReturnType<typeof fromGridformat>;
+    try {
+      part = fromGridformat(doc);
+    } catch (e) {
+      setHint(t("load.bad", { msg: String(e) }));
+      return false;
+    }
+    // fetch the area AROUND the loaded grid so streets/buildings/graph cover
+    // it (works from a fresh page; the map pans to the drawing via fitBounds)
+    const pts = Object.values(part.nodes).map((nd) => nd.pos);
+    const pad = 0.0015;
+    const w = Math.min(...pts.map((p) => p[0])) - pad;
+    const e = Math.max(...pts.map((p) => p[0])) + pad;
+    const s = Math.min(...pts.map((p) => p[1])) - pad;
+    const n = Math.max(...pts.map((p) => p[1])) + pad;
+    if ((n - s) * (e - w) <= 0.001) {
+      setPhase("loading");
+      try {
+        setArea(await api.osmArea(s, w, n, e));
+        setPhase("loaded");
+      } catch {
+        setPhase(area ? "loaded" : "idle");   // grid still loads, map may lack streets
+      }
+    }
+    dispatch({ type: "merge", nodes: part.nodes, lines: part.lines });
+    setHint(t("load.done", { name: sourceName, n: Object.keys(part.nodes).length }));
+    return true;
   };
 
   const selectBbox = async (s: number, w: number, n: number, e: number) => {
@@ -328,9 +362,20 @@ export default function App() {
             ))}
           </select>
         )}
+        <button className={loadOpen ? "on" : ""} disabled={phase === "loading"}
+                onClick={() => {
+                  setLoadOpen(!loadOpen);
+                  setExportOpen(false);
+                  setSelection(null);
+                  setTool("pan");
+                  setDrawFrom(null);
+                }}>
+          {t("tool.load")}
+        </button>
         <button className={exportOpen ? "on" : ""} disabled={!stations.length || !grid.lines.length}
                 onClick={() => {
                   setExportOpen(!exportOpen);
+                  setLoadOpen(false);
                   setSelection(null);
                   setTool("pan");
                   setDrawFrom(null);
@@ -358,6 +403,9 @@ export default function App() {
         )}
         {exportOpen && (
           <ExportPanel grid={grid} onClose={() => setExportOpen(false)} />
+        )}
+        {loadOpen && (
+          <LoadPanel onLoad={onLoadDoc} onClose={() => setLoadOpen(false)} />
         )}
       </main>
 

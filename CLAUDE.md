@@ -40,6 +40,13 @@ a real village and hand it to netzsim for live simulation:
    stations the drawing exports as **one gridformat doc per station
    component** (`<name>-1`, `-2`, …; gridformat has exactly one slack);
    components without a station are warned about and skipped.
+7. **Laden** — reopen any exported gridformat file: the panel lists the saved
+   exports (backend `GET /exports` on the user-grids folder) plus a local
+   file picker. Loading auto-fetches the OSM area around the grid (works
+   from a fresh page, map pans there) and **merges** into the current
+   drawing, so multi-station exports reassemble from their per-station
+   files. House↔OSM-building association is not in gridformat and is lost
+   on reload (reconnect-duplicate protection only applies to new connects).
 
 All milestones M1–M5 of the original roadmap are **done and browser-verified**.
 
@@ -106,7 +113,7 @@ tooling. Kill a stuck port via `Get-NetTCPConnection -LocalPort 8010`.
 
 - Normally-open ring ties (`closed: false` in gridformat) for suburban
   topology; the E-Check already knows the rule.
-- Editor draft save/load (today only the export persists) and undo.
+- Undo (drafts persist via export + Laden since 2026-07-04).
 - Sizing assistance: suggest cable cross-sections from downstream peak
   (gridgen `pick_cable`), show ampacity headroom per line.
 - MV scope / multiple stations; MATPOWER export lives in gridgen phase 3.

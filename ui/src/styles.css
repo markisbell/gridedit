@@ -189,6 +189,22 @@ button.on {
   color: var(--muted);
 }
 
+/* --- load panel --- */
+
+.load-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.load-list button {
+  text-align: left;
+}
+
+.load-list .muted { color: var(--muted); }
+
 /* --- export / check panel --- */
 
 .export-panel {

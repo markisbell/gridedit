@@ -111,7 +111,8 @@ export type GridAction =
   | { type: "cabinetAtNode"; nodeId: string }
   | { type: "demoteCabinet"; nodeId: string }
   | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number; cable: string }
-  | { type: "setHousePeak"; nodeId: string; peakKw: number };
+  | { type: "setHousePeak"; nodeId: string; peakKw: number }
+  | { type: "merge"; nodes: Record<string, GridNode>; lines: GridLine[] };
 
 const servicesAt = (g: GridState, nodeId: string) =>
   g.lines.filter((l) => l.role === "service" && (l.from === nodeId || l.to === nodeId));
@@ -207,6 +208,8 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       if (!nd || nd.kind !== "house") return g;
       return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, peakKw: a.peakKw } } };
     }
+    case "merge":   // a loaded gridformat document (fresh ids, cannot collide)
+      return { ...g, nodes: { ...g.nodes, ...a.nodes }, lines: [...g.lines, ...a.lines] };
   }
 }
 

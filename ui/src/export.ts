@@ -5,8 +5,9 @@
 // electrically separate by rule). The chosen transformer rides along as the
 // extension field `trafo`.
 import {
-  DEFAULT_PEAK_KW, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES, stationsOf,
-  type GridState,
+  DEFAULT_CABLE, DEFAULT_PEAK_KW, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
+  newId, stationsOf,
+  type GridLine, type GridNode, type GridState,
 } from "./model";
 import type { LonLat } from "./types";
 
@@ -111,6 +112,60 @@ export function toGridformatDocs(g: GridState, baseName: string): ExportSplit {
     orphanNodes: Object.keys(g.nodes).filter((id) => !claimed.has(id)).length,
     orphanLines: g.lines.filter((l) => !claimed.has(l.from)).length,
   };
+}
+
+/** Inverse of toGridformatDocs for ONE document: map a gridformat LV grid
+ *  back into editor nodes + lines (fresh ids, mergeable into the current
+ *  drawing — a multi-station export reassembles from its per-station files).
+ *  The OSM building association of houses is not part of gridformat and is
+ *  lost; reloaded houses are plain load nodes at their coordinates. */
+export function fromGridformat(doc: unknown): { nodes: Record<string, GridNode>; lines: GridLine[] } {
+  const d = doc as Partial<GridformatDoc> & { loads?: { bus: number; peak_mw: number }[] };
+  if (!d || !Array.isArray(d.buses) || !Array.isArray(d.lines)) {
+    throw new Error("not a gridformat grid (buses/lines missing)");
+  }
+  const peaks = new Map<number, number>(
+    (d.loads ?? []).map((l) => [l.bus, l.peak_mw * 1000]));
+  const trafo = d.trafo
+    ? { sKva: Number(d.trafo.sn_kva) || DEFAULT_TRAFO.sKva, hvKv: Number(d.trafo.hv_kv) || DEFAULT_TRAFO.hvKv }
+    : { ...DEFAULT_TRAFO };
+
+  const nodes: Record<string, GridNode> = {};
+  const idOf: string[] = d.buses.map((b, i) => {
+    if (!Array.isArray(b.geo) || b.geo.length !== 2) {
+      throw new Error(`bus ${i} has no geo coordinates`);
+    }
+    const kind: GridNode["kind"] =
+      b.role === "slack" ? "station"
+      : b.role === "cabinet" ? "cabinet"
+      : b.role === "load" ? "house"
+      : "junction";
+    const id = newId(kind === "station" ? "s" : kind === "cabinet" ? "c" : kind === "house" ? "h" : "n");
+    nodes[id] = {
+      id, pos: [b.geo[0], b.geo[1]], kind,
+      ...(kind === "station" ? { trafo: { ...trafo } } : {}),
+      ...(kind === "house" ? { peakKw: peaks.get(i) ?? DEFAULT_PEAK_KW } : {}),
+    };
+    return id;
+  });
+
+  const lines: GridLine[] = d.lines.map((l, li) => {
+    const from = idOf[l.from];
+    const to = idOf[l.to];
+    if (!from || !to) throw new Error(`line ${li} references an unknown bus`);
+    const service = nodes[from].kind === "house" || nodes[to].kind === "house";
+    return {
+      id: newId("l"), from, to,
+      geometry: Array.isArray(l.geometry) && l.geometry.length >= 2
+        ? l.geometry.map((p) => [p[0], p[1]] as LonLat)
+        : [nodes[from].pos, nodes[to].pos],
+      lengthM: (Number(l.length_km) || 0) * 1000,
+      cable: l.type || DEFAULT_CABLE,
+      parallel: Number(l.parallel) || 1,
+      role: service ? "service" : "main",
+    };
+  });
+  return { nodes, lines };
 }
 
 /** Browser download of a document as a JSON file. */

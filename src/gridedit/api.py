@@ -8,13 +8,15 @@ Endpoints (grown milestone by milestone):
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
 
 import httpx
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .gridcheck import export_grid, run_check
+from .gridcheck import export_dir, export_grid, run_check
 from .osm import BboxTooLarge, fetch_area
 
 log = logging.getLogger("gridedit.api")
@@ -57,3 +59,31 @@ def export(doc: dict = Body(...), filename: str | None = Query(None)):
         return export_grid(doc, filename)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(422, f"not a valid gridformat grid: {exc!r}")
+
+
+@app.get("/exports")
+def exports_list():
+    """Saved exports (the user-grids folder) — reopenable in the editor."""
+    out = []
+    d = export_dir()
+    if d.is_dir():
+        for f in sorted(d.glob("*.json")):
+            try:
+                doc = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            out.append({"filename": f.name, "name": doc.get("name", f.stem),
+                        "buses": len(doc.get("buses", [])),
+                        "houses": len(doc.get("loads", []))})
+    return {"exports": out}
+
+
+@app.get("/exports/{filename}")
+def exports_get(filename: str):
+    """One saved gridformat document, for loading back into the editor."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(\.json)?", filename):
+        raise HTTPException(422, "invalid filename")
+    path = export_dir() / (filename if filename.endswith(".json") else f"{filename}.json")
+    if not path.is_file():
+        raise HTTPException(404, f"no export '{filename}'")
+    return json.loads(path.read_text(encoding="utf-8"))

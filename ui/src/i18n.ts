@@ -15,6 +15,14 @@ const en = {
     cabinet: "Place cabinet",
     house: "Connect houses",
     export: "Check & export",
+    load: "Load",
+  },
+  load: {
+    saved: "Saved grids (user-grids folder):",
+    empty: "No saved grids yet.",
+    file: "Open local file…",
+    done: "Loaded: {{name}} ({{n}} nodes) — merged into the drawing.",
+    bad: "Not a valid gridformat file: {{msg}}",
   },
   export: {
     name: "Grid name",
@@ -91,6 +99,14 @@ const de: typeof en = {
     cabinet: "Schrank setzen",
     house: "Häuser anschließen",
     export: "Prüfen & Export",
+    load: "Laden",
+  },
+  load: {
+    saved: "Gespeicherte Netze (user-grids-Ordner):",
+    empty: "Noch keine gespeicherten Netze.",
+    file: "Lokale Datei öffnen…",
+    done: "Geladen: {{name}} ({{n}} Knoten) — in die Zeichnung übernommen.",
+    bad: "Keine gültige gridformat-Datei: {{msg}}",
   },
   export: {
     name: "Netzname",
