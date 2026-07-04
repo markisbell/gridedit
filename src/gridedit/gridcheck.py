@@ -105,12 +105,17 @@ def export_dir() -> Path:
 
 
 def export_grid(doc: dict, filename: str | None = None) -> dict:
-    """Validate ``doc`` parses as gridformat, then write it. Same name
-    overwrites — iterating on a drawing keeps one file."""
-    Grid.from_dict(doc)                              # raises on malformed input
+    """Validate ``doc`` parses as gridformat, stamp the E-Check verdict into
+    the file (educational grids MAY fail advisory rules — they stay loadable,
+    but consumers can flag them), then write it. Same name overwrites —
+    iterating on a drawing keeps one file."""
+    grid = Grid.from_dict(doc)                       # raises on malformed input
+    rep = check_grid(grid, character=doc.get("character"))
+    doc = dict(doc, echeck={"ok": rep.ok, "failures": [c.name for c in rep.failures]})
     slug = slugify(filename or doc.get("name") or "netz")
     out = export_dir()
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{slug}.json"
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {"saved": str(path), "id": f"user_{slug}", "filename": path.name}
+    return {"saved": str(path), "id": f"user_{slug}", "filename": path.name,
+            "echeck_ok": rep.ok}
