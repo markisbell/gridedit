@@ -342,33 +342,42 @@ export default function App() {
       setHint(t("hint.offStreet"));
       return;
     }
-    let best: { cabinetId: string; geometry: LonLat[]; lengthM: number } | null = null;
-    const consider = (cabinetId: string, geometry: LonLat[], lengthM: number) => {
-      if (!best || lengthM < best.lengthM) best = { cabinetId, geometry, lengthM };
-    };
+    type Drop = { cabinetId: string; geometry: LonLat[]; lengthM: number };
+    let bestRouted: Drop | null = null;
+    let bestDirect: Drop | null = null;
     for (const cab of cabinets) {
-      // a cabinet right in front of the house: the drop goes straight to it
+      // straight beeline, only as a LAST RESORT (streets look natural)
       const dDirect = dist(b.center, cab.pos);
-      if (dDirect <= DIRECT_DROP_M) consider(cab.id, [b.center, cab.pos], dDirect);
+      if (dDirect <= DIRECT_DROP_M && (!bestDirect || dDirect < bestDirect.lengthM)) {
+        bestDirect = { cabinetId: cab.id, geometry: [b.center, cab.pos], lengthM: dDirect };
+      }
       const cSnap = snapToStreets(graph, cab.pos, 30);
       if (!cSnap) continue;
       for (const hs of hSnaps) {
         const stubM = hs.distM;
         const route = routeOnStreets(graph, hs, cSnap);
+        let cand: Drop | null = null;
         if (route) {
-          consider(cab.id, [b.center, ...route.geometry], stubM + route.lengthM);
+          cand = { cabinetId: cab.id, geometry: [b.center, ...route.geometry], lengthM: stubM + route.lengthM };
         } else {
           // routeOnStreets is null for unreachable AND (near-)identical points
           const d = dist(hs.point, cSnap.point);
-          if (d <= 1) consider(cab.id, [b.center, cab.pos], stubM + d);
+          if (d <= 1) cand = { cabinetId: cab.id, geometry: [b.center, cab.pos], lengthM: stubM + d };
         }
+        if (cand && (!bestRouted || cand.lengthM < bestRouted.lengthM)) bestRouted = cand;
       }
     }
-    if (!best) {
+    // prefer the street-routed drop; the beeline only rescues the genuine
+    // around-the-block pathology (route disproportionately longer) or a
+    // cabinet the street graph cannot reach at all
+    const chosen: Drop | null =
+      bestRouted && (!bestDirect || bestRouted.lengthM <= bestDirect.lengthM * 2 + 20)
+        ? bestRouted
+        : bestDirect ?? bestRouted;
+    if (!chosen) {
       setHint(t("hint.noRoute"));
       return;
     }
-    const chosen: { cabinetId: string; geometry: LonLat[]; lengthM: number } = best;
     dispatch({
       type: "connectHouse", buildingId: b.id, nodeId: newId("h"), center: b.center,
       cabinetId: chosen.cabinetId, geometry: chosen.geometry, lengthM: chosen.lengthM,
