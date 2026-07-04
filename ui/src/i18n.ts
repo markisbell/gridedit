@@ -73,6 +73,9 @@ const en = {
     service: "Service connection",
     peak: "Peak load (kW)",
     deleteCabinetHint: "Delete the service connections first.",
+    multi: "Selection (Shift+drag)",
+    multiCounts: "{{lines}} lines · {{cabinets}} cabinets · {{houses}} houses · {{junctions}} nodes · {{stations}} stations",
+    multiNote: "Delete also removes the lines attached to selected nodes.",
   },
   summary: {
     grid: "{{stations}} station(s) · Σ {{kva}} kVA · {{lines}} lines · {{len}} m cable · {{cabinets}} cabinets · {{houses}} houses",
@@ -157,6 +160,9 @@ const de: typeof en = {
     service: "Hausanschluss",
     peak: "Spitzenlast (kW)",
     deleteCabinetHint: "Erst die Hausanschlüsse löschen.",
+    multi: "Auswahl (Shift+Ziehen)",
+    multiCounts: "{{lines}} Leitungen · {{cabinets}} Schränke · {{houses}} Häuser · {{junctions}} Knoten · {{stations}} Stationen",
+    multiNote: "Löschen entfernt auch die an gewählten Knoten hängenden Leitungen.",
   },
   summary: {
     grid: "{{stations}} Station(en) · Σ {{kva}} kVA · {{lines}} Leitungen · {{len}} m Kabel · {{cabinets}} Schränke · {{houses}} Häuser",

@@ -49,6 +49,36 @@ export default function SidePanel({ grid, selection, dispatch, onClose }: {
     );
   }
 
+  if (selection.kind === "multi") {
+    const byKind = { station: 0, cabinet: 0, junction: 0, house: 0 };
+    for (const id of selection.nodeIds) {
+      const nd = grid.nodes[id];
+      if (nd) byKind[nd.kind] += 1;
+    }
+    return (
+      <div className="sidepanel">
+        <div className="sp-head">
+          <b>{t("panel.multi")}</b>
+          <button className="sp-close" onClick={onClose}>×</button>
+        </div>
+        <div className="sp-note">
+          {t("panel.multiCounts", {
+            lines: selection.lineIds.length, cabinets: byKind.cabinet,
+            houses: byKind.house, junctions: byKind.junction, stations: byKind.station,
+          })}
+        </div>
+        <div className="sp-note">{t("panel.multiNote")}</div>
+        <button className="danger"
+                onClick={() => {
+                  dispatch({ type: "deleteMany", nodeIds: selection.nodeIds, lineIds: selection.lineIds });
+                  onClose();
+                }}>
+          {t("panel.delete")}
+        </button>
+      </div>
+    );
+  }
+
   if (selection.kind === "cabinet") {
     const node = grid.nodes[selection.id];
     if (!node || node.kind !== "cabinet") return null;

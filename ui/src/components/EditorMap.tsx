@@ -18,7 +18,7 @@ const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
  *  (3) the drawn grid — station, junctions, cabinets, street-routed cables and
  *  house service drops — with a snap cursor per tool and a dashed route
  *  preview while a line chain is being drawn. */
-export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect }: {
+export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect, onBoxSelect }: {
   selecting: boolean;
   tool: Tool;
   area: OsmArea | null;
@@ -32,6 +32,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   onMapEdit: (p: LonLat, snap: Snap | null, free: boolean) => void;
   onBuilding: (b: Building) => void;
   onSelect: (s: Selection | null) => void;
+  onBoxSelect: (b: { s: number; w: number; n: number; e: number }) => void;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -61,11 +62,14 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   onBuildingRef.current = onBuilding;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const onBoxSelectRef = useRef(onBoxSelect);
+  onBoxSelectRef.current = onBoxSelect;
 
   // map + interaction wiring (once)
   useEffect(() => {
     if (!elRef.current) return;
-    const map = L.map(elRef.current, { zoomSnap: 0.25 })
+    // boxZoom off: Shift+drag is the multi-select rectangle in pan mode
+    const map = L.map(elRef.current, { zoomSnap: 0.25, boxZoom: false })
       .setView([54.66, 9.93], 15);          // Kappeln area — a known demo village
     mapRef.current = map;
     L.tileLayer(TILE_URL, { maxZoom: 20 }).addTo(map);
@@ -98,15 +102,27 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       onSnapRef.current(p);
     };
 
-    // rectangle selection: mousedown -> drag -> mouseup while select mode is on
+    // rectangle drag: area selection (area tool) or element multi-select
+    // (pan mode + Shift held)
     let start: L.LatLng | null = null;
     let rect: L.Rectangle | null = null;
+    let boxStart: L.LatLng | null = null;
+    let boxRect: L.Rectangle | null = null;
+    let suppressClick = false;
     map.on("mousedown", (e: L.LeafletMouseEvent) => {
-      if (!selectingRef.current) return;
-      start = e.latlng;
-      map.dragging.disable();
-      rect = L.rectangle(L.latLngBounds(start, start),
-        { color: "#2563eb", weight: 1.5, fillOpacity: 0.08 }).addTo(map);
+      if (selectingRef.current) {
+        start = e.latlng;
+        map.dragging.disable();
+        rect = L.rectangle(L.latLngBounds(start, start),
+          { color: "#2563eb", weight: 1.5, fillOpacity: 0.08 }).addTo(map);
+        return;
+      }
+      if (toolRef.current === "pan" && e.originalEvent.shiftKey) {
+        boxStart = e.latlng;
+        map.dragging.disable();
+        boxRect = L.rectangle(L.latLngBounds(boxStart, boxStart),
+          { color: SELECT_COLOR, weight: 1.5, dashArray: "4 4", fillOpacity: 0.06 }).addTo(map);
+      }
     });
     const showPreview = (geometry: LonLat[]) => {
       if (!previewRef.current) {
@@ -180,6 +196,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     };
     map.on("mousemove", (e: L.LeafletMouseEvent) => {
       if (start && rect) rect.setBounds(L.latLngBounds(start, e.latlng));
+      if (boxStart && boxRect) boxRect.setBounds(L.latLngBounds(boxStart, e.latlng));
       lastMouse = e.latlng;
       updateCursor(e.latlng, e.originalEvent.ctrlKey);
     });
@@ -190,20 +207,40 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     window.addEventListener("keydown", onCtrl);
     window.addEventListener("keyup", onCtrl);
     map.on("mouseup", (e: L.LeafletMouseEvent) => {
-      if (!start || !rect) return;
-      const b = L.latLngBounds(start, e.latlng);
-      start = null;
-      rect.remove();
-      rect = null;
-      map.dragging.enable();
-      onBboxRef.current(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
+      if (start && rect) {
+        const b = L.latLngBounds(start, e.latlng);
+        start = null;
+        rect.remove();
+        rect = null;
+        map.dragging.enable();
+        onBboxRef.current(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
+        return;
+      }
+      if (boxStart && boxRect) {
+        const b = L.latLngBounds(boxStart, e.latlng);
+        boxStart = null;
+        boxRect.remove();
+        boxRect = null;
+        map.dragging.enable();
+        suppressClick = true;   // the click after the drag must not clear it
+        onBoxSelectRef.current({ s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() });
+      }
     });
 
     // editing clicks (station placement, line chaining, cabinet placement);
-    // Ctrl+click = free placement for station/line
+    // Ctrl+click = free placement for station/line. In pan mode a click on
+    // empty map drops the selection (element clicks stop their propagation).
     map.on("click", (e: L.LeafletMouseEvent) => {
       if (selectingRef.current) return;
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
       const tl = toolRef.current;
+      if (tl === "pan") {
+        onSelectRef.current(null);
+        return;
+      }
       if (tl !== "station" && tl !== "line" && tl !== "cabinet") return;
       const g = graphRef.current;
       if (!g) return;
@@ -274,8 +311,11 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     // are never offset — the plugin shifts the WHOLE polyline including its
     // endpoints, which visually disconnects a drop from cabinet and house
     const offsets = lineOffsets(grid.lines.filter((l) => l.role === "main"));
+    const multiLines = selection?.kind === "multi" ? new Set(selection.lineIds) : null;
+    const multiNodes = selection?.kind === "multi" ? new Set(selection.nodeIds) : null;
     for (const line of ordered) {
-      const sel = selection?.kind === "line" && selection.id === line.id;
+      const sel = (selection?.kind === "line" && selection.id === line.id)
+        || !!multiLines?.has(line.id);
       const pl = L.polyline(line.geometry.map(ll), {
         color: sel ? SELECT_COLOR : CABLE_COLOR,
         weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
@@ -292,7 +332,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       if (nd.kind === "station") continue;
       const active = nd.id === drawFromId;
       if (nd.kind === "cabinet") {
-        const sel = selection?.kind === "cabinet" && selection.id === nd.id;
+        const sel = (selection?.kind === "cabinet" && selection.id === nd.id)
+          || !!multiNodes?.has(nd.id);
         const cm = L.circleMarker(ll(nd.pos), {
           radius: sel || active ? 8 : 6,
           color: sel || active ? SELECT_COLOR : CABINET_COLOR,
@@ -307,9 +348,10 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
           // in line/house mode the bubbled map click / building click handles it
         });
       } else {
+        const inMulti = !!multiNodes?.has(nd.id);
         L.circleMarker(ll(nd.pos), {
-          radius: nd.kind === "house" ? 3 : active ? 6 : 4,
-          color: active ? SELECT_COLOR : CABLE_COLOR,
+          radius: nd.kind === "house" ? (inMulti ? 4 : 3) : active || inMulti ? 6 : 4,
+          color: active || inMulti ? SELECT_COLOR : CABLE_COLOR,
           weight: 2, fillColor: "#ffffff", fillOpacity: 1, interactive: false,
         }).addTo(layer);
       }
@@ -317,7 +359,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     for (const st of Object.values(grid.nodes)) {
       if (st.kind !== "station") continue;
       const cls = "station-marker"
-        + (selection?.kind === "station" && selection.id === st.id ? " sel" : "")
+        + ((selection?.kind === "station" && selection.id === st.id)
+           || multiNodes?.has(st.id) ? " sel" : "")
         + (st.id === drawFromId ? " active" : "");
       const mk = L.marker(ll(st.pos), {
         icon: L.divIcon({ className: "", html: `<div class="${cls}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] }),

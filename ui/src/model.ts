@@ -64,7 +64,8 @@ export interface GridState {
 export type Selection =
   | { kind: "station"; id: string }
   | { kind: "line"; id: string }
-  | { kind: "cabinet"; id: string };
+  | { kind: "cabinet"; id: string }
+  | { kind: "multi"; nodeIds: string[]; lineIds: string[] };   // rectangle select
 
 const makeEmpty = (): GridState => ({ nodes: {}, lines: [] });
 export const emptyGrid = makeEmpty();
@@ -112,7 +113,8 @@ export type GridAction =
   | { type: "demoteCabinet"; nodeId: string }
   | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number; cable: string }
   | { type: "setHousePeak"; nodeId: string; peakKw: number }
-  | { type: "merge"; nodes: Record<string, GridNode>; lines: GridLine[] };
+  | { type: "merge"; nodes: Record<string, GridNode>; lines: GridLine[] }
+  | { type: "deleteMany"; nodeIds: string[]; lineIds: string[] };
 
 const servicesAt = (g: GridState, nodeId: string) =>
   g.lines.filter((l) => l.role === "service" && (l.from === nodeId || l.to === nodeId));
@@ -210,6 +212,21 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
     }
     case "merge":   // a loaded gridformat document (fresh ids, cannot collide)
       return { ...g, nodes: { ...g.nodes, ...a.nodes }, lines: [...g.lines, ...a.lines] };
+    case "deleteMany": {
+      // dependency-aware bulk delete: lines hanging off a deleted node go with
+      // it (a house cannot outlive its drop, a cabinet takes its drops along);
+      // nodes orphaned by the removal are pruned like in deleteLine
+      const killN = new Set(a.nodeIds);
+      const killL = new Set(a.lineIds);
+      for (const l of g.lines) {
+        if (killN.has(l.from) || killN.has(l.to)) killL.add(l.id);
+      }
+      const lines = g.lines.filter((l) => !killL.has(l.id));
+      const used = new Set(lines.flatMap((l) => [l.from, l.to]));
+      const nodes = Object.fromEntries(Object.entries(g.nodes).filter(
+        ([id, n]) => !killN.has(id) && (n.kind === "station" || used.has(id))));
+      return { ...g, nodes, lines };
+    }
   }
 }
 

@@ -75,7 +75,10 @@ export default function App() {
       const active = document.activeElement;
       if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
       if (!selection) return;
-      if (selection.kind === "line") {
+      if (selection.kind === "multi") {
+        dispatch({ type: "deleteMany", nodeIds: selection.nodeIds, lineIds: selection.lineIds });
+        setSelection(null);
+      } else if (selection.kind === "line") {
         dispatch({ type: "deleteLine", id: selection.id });
         setSelection(null);
       } else if (selection.kind === "cabinet") {
@@ -316,6 +319,22 @@ export default function App() {
     }
   };
 
+  const onBoxSelect = (b: { s: number; w: number; n: number; e: number }) => {
+    const inside = (p: LonLat) => p[0] >= b.w && p[0] <= b.e && p[1] >= b.s && p[1] <= b.n;
+    const nodeIds = Object.values(grid.nodes).filter((nd) => inside(nd.pos)).map((nd) => nd.id);
+    const ns = new Set(nodeIds);
+    const lineIds = grid.lines
+      .filter((l) => ns.has(l.from) && ns.has(l.to))
+      .map((l) => l.id);
+    if (!nodeIds.length && !lineIds.length) {
+      setSelection(null);
+      return;
+    }
+    setExportOpen(false);
+    setLoadOpen(false);
+    setSelection({ kind: "multi", nodeIds, lineIds });
+  };
+
   const onBuilding = (b: Building) => {
     if (tool === "line") {                 // main lines never terminate at a house
       setHint(t("hint.lineToHouse"));
@@ -481,7 +500,8 @@ export default function App() {
         <EditorMap selecting={tool === "area"} tool={tool} area={area} graph={graph}
                    grid={grid} selection={selection} drawFromId={drawFrom}
                    drawCable={drawCable} onBbox={selectBbox} onSnapInfo={setSnap}
-                   onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection} />
+                   onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection}
+                   onBoxSelect={onBoxSelect} />
         {selection && !exportOpen && (
           <SidePanel grid={grid} selection={selection} dispatch={dispatch}
                      onClose={() => setSelection(null)} />
