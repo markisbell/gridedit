@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "./api";
 import type { Building, LonLat, OsmArea } from "./types";
-import { buildStreetGraph, routeOnStreets, snapToStreets, type Snap } from "./graph";
+import { buildStreetGraph, routeOnStreets, snapCandidates, snapToStreets, type Snap } from "./graph";
 import {
   DEFAULT_CABLE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
   emptyGrid, gridReducer, nearestNode, newId, polyLen, snapToGridLines,
@@ -16,6 +16,8 @@ import SidePanel from "./components/SidePanel";
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
 const CABINET_SNAP_M = 20;
 const HOUSE_STUB_M = 120; // how far a building center may sit from the street
+const DIRECT_DROP_M = 40; // a cabinet this close connects with a straight drop
+const LONG_DROP_M = 45;   // laterals beyond this get a warning (practice ~35 m)
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -218,43 +220,53 @@ export default function App() {
       setHint(t("hint.houseNoCabinet"));
       return;
     }
-    const hSnap = snapToStreets(graph, b.center, HOUSE_STUB_M);
-    if (!hSnap) {
+    const dist = (a: LonLat, c: LonLat) => {
+      const am = graph.toM(a);
+      const cm2 = graph.toM(c);
+      return Math.hypot(cm2[0] - am[0], cm2[1] - am[1]);
+    };
+    // several street attachment candidates: the single nearest segment can be
+    // a path pointing the wrong way and force a huge detour to the cabinet
+    const hSnaps = snapCandidates(graph, b.center, HOUSE_STUB_M, 4);
+    if (!hSnaps.length) {
       setHint(t("hint.offStreet"));
       return;
     }
-    const cm = graph.toM(b.center);
-    const sm = graph.toM(hSnap.point);
-    const stubM = Math.hypot(sm[0] - cm[0], sm[1] - cm[1]);
     let best: { cabinetId: string; geometry: LonLat[]; lengthM: number } | null = null;
+    const consider = (cabinetId: string, geometry: LonLat[], lengthM: number) => {
+      if (!best || lengthM < best.lengthM) best = { cabinetId, geometry, lengthM };
+    };
     for (const cab of cabinets) {
+      // a cabinet right in front of the house: the drop goes straight to it
+      const dDirect = dist(b.center, cab.pos);
+      if (dDirect <= DIRECT_DROP_M) consider(cab.id, [b.center, cab.pos], dDirect);
       const cSnap = snapToStreets(graph, cab.pos, 30);
       if (!cSnap) continue;
-      const route = routeOnStreets(graph, hSnap, cSnap);
-      let geometry: LonLat[];
-      let lengthM: number;
-      if (route) {
-        geometry = [b.center, ...route.geometry];
-        lengthM = stubM + route.lengthM;
-      } else {
-        // routeOnStreets is null for unreachable AND for (near-)identical points
-        const km = graph.toM(cSnap.point);
-        const d = Math.hypot(km[0] - sm[0], km[1] - sm[1]);
-        if (d > 1) continue;
-        geometry = [b.center, cab.pos];
-        lengthM = stubM + d;
+      for (const hs of hSnaps) {
+        const stubM = hs.distM;
+        const route = routeOnStreets(graph, hs, cSnap);
+        if (route) {
+          consider(cab.id, [b.center, ...route.geometry], stubM + route.lengthM);
+        } else {
+          // routeOnStreets is null for unreachable AND (near-)identical points
+          const d = dist(hs.point, cSnap.point);
+          if (d <= 1) consider(cab.id, [b.center, cab.pos], stubM + d);
+        }
       }
-      if (!best || lengthM < best.lengthM) best = { cabinetId: cab.id, geometry, lengthM };
     }
     if (!best) {
       setHint(t("hint.noRoute"));
       return;
     }
+    const chosen: { cabinetId: string; geometry: LonLat[]; lengthM: number } = best;
     dispatch({
       type: "connectHouse", buildingId: b.id, nodeId: newId("h"), center: b.center,
-      cabinetId: best.cabinetId, geometry: best.geometry, lengthM: best.lengthM,
+      cabinetId: chosen.cabinetId, geometry: chosen.geometry, lengthM: chosen.lengthM,
       cable: serviceCable,
     });
+    if (chosen.lengthM > LONG_DROP_M) {
+      setHint(t("hint.longDrop", { len: Math.round(chosen.lengthM) }));
+    }
   };
 
   const totalLen = grid.lines.reduce((s, l) => s + l.lengthM, 0);

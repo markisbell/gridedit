@@ -48,6 +48,7 @@ const en = {
     houseDupe: "Building is already connected.",
     houseNoCabinet: "Place a cable cabinet first.",
     lineToHouse: "Houses connect via a cable cabinet — place a cabinet first, then use “Connect houses”.",
+    longDrop: "Service drop is {{len}} m — practice is ≤ 35 m; consider a nearer cabinet.",
   },
   panel: {
     station: "Substation",
@@ -123,6 +124,7 @@ const de: typeof en = {
     houseDupe: "Gebäude ist bereits angeschlossen.",
     houseNoCabinet: "Zuerst einen Kabelverteilerschrank setzen.",
     lineToHouse: "Häuser werden über einen Kabelverteilerschrank angeschlossen — erst Schrank setzen, dann „Häuser anschließen“.",
+    longDrop: "Hausanschluss {{len}} m — üblich sind ≤ 35 m; ggf. näheren Schrank setzen.",
   },
   panel: {
     station: "Ortsnetzstation",

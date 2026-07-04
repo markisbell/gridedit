@@ -89,6 +89,32 @@ export function snapToStreets(g: StreetGraph, p: LonLat, maxM = 30): Snap | null
   return d <= maxM ? { point: best.point, distM: d, segIdx: best.segIdx, t: best.t } : null;
 }
 
+/** The k nearest street attachment points (one per segment, sorted by
+ *  distance). A single greedy snap can pick a street pointing the wrong way
+ *  and force a huge routing detour — house drops try several candidates. */
+export function snapCandidates(g: StreetGraph, p: LonLat, maxM: number, k = 4): Snap[] {
+  const pm = g.toM(p);
+  const all: { d2: number; point: LonLat; segIdx: number; t: number }[] = [];
+  for (let i = 0; i < g.segments.length; i++) {
+    const s = g.segments[i];
+    const dx = s.bm[0] - s.am[0];
+    const dy = s.bm[1] - s.am[1];
+    const L2 = dx * dx + dy * dy;
+    const t = L2 === 0 ? 0
+      : Math.max(0, Math.min(1, ((pm[0] - s.am[0]) * dx + (pm[1] - s.am[1]) * dy) / L2));
+    const cx = s.am[0] + t * dx;
+    const cy = s.am[1] + t * dy;
+    const d2 = (pm[0] - cx) ** 2 + (pm[1] - cy) ** 2;
+    if (d2 <= maxM * maxM) {
+      all.push({ d2, segIdx: i, t, point: [s.a[0] + t * (s.b[0] - s.a[0]), s.a[1] + t * (s.b[1] - s.a[1])] });
+    }
+  }
+  all.sort((a, b) => a.d2 - b.d2);
+  return all.slice(0, k).map((c) => ({
+    point: c.point, distM: Math.sqrt(c.d2), segIdx: c.segIdx, t: c.t,
+  }));
+}
+
 export interface Route {
   geometry: LonLat[];  // from.point .. street nodes .. to.point
   lengthM: number;
@@ -169,8 +195,10 @@ export function routeOnStreets(g: StreetGraph, from: Snap, to: Snap): Route | nu
   const chain: string[] = [];
   for (let k: string | null = candA <= candB ? kTa : kTb; k; k = prev.get(k) ?? null) chain.push(k);
   chain.reverse();
-  return {
-    geometry: [from.point, ...chain.map((k) => g.nodes.get(k)!), to.point],
-    lengthM: total,
-  };
+  // a snap exactly on a graph vertex duplicates that point — drop consecutive
+  // duplicates (a zero-length segment turns the polyline-offset math into NaN)
+  const raw = [from.point, ...chain.map((k) => g.nodes.get(k)!), to.point];
+  const geometry = raw.filter(
+    (p, i) => i === 0 || p[0] !== raw[i - 1][0] || p[1] !== raw[i - 1][1]);
+  return { geometry, lengthM: total };
 }
