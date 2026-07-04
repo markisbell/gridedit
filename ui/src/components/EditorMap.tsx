@@ -270,14 +270,17 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       ...grid.lines.filter((l) => l.role === "service"),
       ...grid.lines.filter((l) => l.role === "main"),
     ];
-    const offsets = lineOffsets(grid.lines);            // cables sharing a street run side by side
+    // parallel MAIN cables sharing a street run side by side; service drops
+    // are never offset — the plugin shifts the WHOLE polyline including its
+    // endpoints, which visually disconnects a drop from cabinet and house
+    const offsets = lineOffsets(grid.lines.filter((l) => l.role === "main"));
     for (const line of ordered) {
       const sel = selection?.kind === "line" && selection.id === line.id;
       const pl = L.polyline(line.geometry.map(ll), {
         color: sel ? SELECT_COLOR : CABLE_COLOR,
         weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
         opacity: line.role === "service" ? 0.8 : 0.95,
-        offset: offsets.get(line.id) ?? 0,
+        offset: line.role === "main" ? offsets.get(line.id) ?? 0 : 0,
       }).addTo(layer);
       pl.on("click", (ev) => {
         if (toolRef.current !== "pan") return;   // in draw mode the map click handles it
