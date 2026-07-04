@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type CheckResult } from "../api";
-import { toGridformatDocs } from "../export";
+import { toGridformatDocs, toMvDocs } from "../export";
 import type { GridState } from "../model";
 
 const V_BASE = 230; // display phase voltage like netzsim, not p.u.
@@ -14,19 +14,23 @@ export default function CheckPanel({ grid, onClose }: {
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(true);
-  const [results, setResults] = useState<{ name: string; result: CheckResult }[]>([]);
+  const [results, setResults] = useState<{ name: string; result: CheckResult; mvKv?: number }[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [hasMv, setHasMv] = useState(false);
+  const [mvOrphans, setMvOrphans] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const split = toGridformatDocs(grid, "netz");
-        if (!cancelled) setHasMv(split.hasMv);
-        const out: { name: string; result: CheckResult }[] = [];
+        const mv = toMvDocs(grid, "netz");
+        if (!cancelled) setMvOrphans(mv.orphanMv);
+        const out: { name: string; result: CheckResult; mvKv?: number }[] = [];
         for (const doc of split.docs) {
           out.push({ name: doc.name, result: await api.check(doc) });
+        }
+        for (const doc of mv.docs) {
+          out.push({ name: doc.name, result: await api.checkMv(doc), mvKv: doc.mv_kv });
         }
         if (!cancelled) setResults(out);
       } catch (e) {
@@ -47,8 +51,10 @@ export default function CheckPanel({ grid, onClose }: {
         <button className="sp-close" onClick={onClose}>×</button>
       </div>
       {busy && <div className="sp-note">{t("export.checking")}</div>}
-      {hasMv && <div className="sp-note">{t("export.mvNote")}</div>}
-      {results.map(({ name: docName, result }) => {
+      {mvOrphans > 0 && (
+        <div className="sp-note bad">{t("export.mvOrphans", { n: mvOrphans })}</div>
+      )}
+      {results.map(({ name: docName, result, mvKv }) => {
         const pf = result.powerflow;
         return (
           <div className="check-report" key={docName}>
@@ -78,16 +84,24 @@ export default function CheckPanel({ grid, onClose }: {
                 {pf.converged && (
                   <ul className="check-list">
                     <li>
-                      {t("export.vRange", {
-                        min: Math.round((pf.vm_min_pu ?? 1) * V_BASE),
-                        max: Math.round((pf.vm_max_pu ?? 1) * V_BASE),
-                      })}
+                      {mvKv
+                        ? t("export.vRangeKv", {
+                            min: ((pf.vm_min_pu ?? 1) * mvKv).toFixed(2),
+                            max: ((pf.vm_max_pu ?? 1) * mvKv).toFixed(2),
+                          })
+                        : t("export.vRange", {
+                            min: Math.round((pf.vm_min_pu ?? 1) * V_BASE),
+                            max: Math.round((pf.vm_max_pu ?? 1) * V_BASE),
+                          })}
                     </li>
                     {pf.max_line_loading != null && (
                       <li>{t("export.lineLoad", { v: pf.max_line_loading })}</li>
                     )}
                     {pf.trafo_utilization != null && (
                       <li>{t("export.trafoLoad", { v: pf.trafo_utilization })}</li>
+                    )}
+                    {(pf.total_gen_mw ?? 0) > 0 && (
+                      <li>{t("export.genTotal", { v: pf.total_gen_mw })}</li>
                     )}
                   </ul>
                 )}

@@ -16,7 +16,7 @@ import httpx
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .gridcheck import export_dir, export_grid, run_check
+from .gridcheck import export_dir, export_grid, run_check, run_check_mv
 from .osm import BboxTooLarge, fetch_area
 
 log = logging.getLogger("gridedit.api")
@@ -50,6 +50,16 @@ def check(doc: dict = Body(...)):
         return run_check(doc)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(422, f"not a valid gridformat grid: {exc!r}")
+
+
+@app.post("/check-mv")
+def check_mv(doc: dict = Body(...)):
+    """Structural check + peak power flow for an MV-layer document
+    (110-kV feed + standard HV/MV transformer modelled explicitly)."""
+    try:
+        return run_check_mv(doc)
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise HTTPException(422, f"not a valid MV document: {exc!r}")
 
 
 @app.post("/export")

@@ -1,5 +1,5 @@
 import type { OsmArea } from "./types";
-import type { GridformatDoc } from "./export";
+import type { GridformatDoc, MvDoc } from "./export";
 
 const API = "/api";
 
@@ -29,6 +29,7 @@ export interface CheckResult {
     vm_max_pu?: number;
     max_line_loading?: number | null;
     total_peak_mw?: number;
+    total_gen_mw?: number;
     trafo_utilization?: number | null;
   };
 }
@@ -52,6 +53,8 @@ export const api = {
     get<OsmArea>(`/osm?s=${s.toFixed(5)}&w=${w.toFixed(5)}&n=${n.toFixed(5)}&e=${e.toFixed(5)}`),
   /** gridformat E-Check + peak-load power flow. */
   check: (doc: GridformatDoc) => post<CheckResult>("/check", doc),
+  /** MV-layer structural check + peak power flow (110-kV feed + HV/MV trafo). */
+  checkMv: (doc: MvDoc) => post<CheckResult>("/check-mv", doc),
   /** Save the grid into netzsim's user-grids folder. */
   exportGrid: (doc: GridformatDoc) => post<ExportResult>("/export", doc),
   /** Saved exports, reopenable in the editor. */

@@ -85,6 +85,112 @@ def _peak_powerflow(grid: Grid, doc: dict) -> dict:
     }
 
 
+def run_check_mv(doc: dict) -> dict:
+    """Structural check + peak power flow for an MV-layer document from the
+    editor (custom shape — gridformat has no MV representation yet):
+
+    ``{name, mv_kv, slack, buses: [{name, kind: uw|station|consumer|gen|
+    junction, geo, sn_mva?, p_kw?, gen_kw?}], lines: [{from, to, length_km,
+    r_ohm_per_km, x_ohm_per_km, c_nf_per_km, max_i_ka, type}]}``
+
+    The solve models the full 110-kV feed: ext_grid -> standard HV/MV
+    transformer (pandapower std unit) -> the drawn MV net. Loads are the
+    consumers and MV/LV stations (their LV demand), generation injects as
+    sgen — reverse power flow through the Umspannwerk is expected with wind.
+    """
+    buses = doc.get("buses", [])
+    lines = doc.get("lines", [])
+    nb = len(buses)
+    slack = int(doc.get("slack", 0))
+    checks = []
+
+    uw = [i for i, b in enumerate(buses) if b.get("kind") == "uw"]
+    ok_slack = len(uw) == 1 and 0 <= slack < nb and buses[slack].get("kind") == "uw"
+    checks.append({"name": "slack (Umspannwerk)", "ok": ok_slack,
+                   "detail": "" if ok_slack else f"{len(uw)} Umspannwerke im Teilnetz"})
+
+    adj: dict = {}
+    for l in lines:
+        adj.setdefault(l["from"], []).append(l["to"])
+        adj.setdefault(l["to"], []).append(l["from"])
+    reached, stack = set(), [slack] if 0 <= slack < nb else []
+    while stack:
+        u = stack.pop()
+        if u in reached:
+            continue
+        reached.add(u)
+        stack.extend(adj.get(u, ()))
+    ok_conn = len(reached) == nb
+    checks.append({"name": "connected", "ok": ok_conn,
+                   "detail": "" if ok_conn else f"{nb - len(reached)} Knoten ohne Verbindung zum UW"})
+
+    bad_p = [i for i, l in enumerate(lines)
+             if not (l.get("length_km", 0) > 0 and l.get("r_ohm_per_km", -1) >= 0
+                     and l.get("x_ohm_per_km", -1) >= 0 and l.get("max_i_ka", 0) > 0)]
+    checks.append({"name": "line parameters", "ok": not bad_p,
+                   "detail": "" if not bad_p else f"{len(bad_p)} Leitung(en) mit unplausiblen Werten"})
+
+    n_load = sum(1 for b in buses if b.get("p_kw"))
+    n_gen = sum(1 for b in buses if b.get("gen_kw"))
+    checks.append({"name": "loads/generation attached", "ok": n_load + n_gen > 0,
+                   "detail": "" if n_load + n_gen else "weder Lasten noch Erzeuger angeschlossen"})
+
+    out = {"echeck": {"ok": all(c["ok"] for c in checks), "checks": checks}}
+    out["powerflow"] = _peak_powerflow_mv(doc) if ok_slack and ok_conn else {"available": False}
+    return out
+
+
+def _peak_powerflow_mv(doc: dict) -> dict:
+    try:
+        import pandapower as pp
+    except ImportError:
+        return {"available": False}
+
+    buses = doc["buses"]
+    lines = doc.get("lines", [])
+    mv_kv = float(doc.get("mv_kv", 20))
+    slack = int(doc.get("slack", 0))
+    sn_mva = float(buses[slack].get("sn_mva", 40))
+
+    net = pp.create_empty_network(f_hz=50.0)
+    b_hv = pp.create_bus(net, vn_kv=110.0, name="HV")
+    pp.create_ext_grid(net, b_hv, vm_pu=1.0)
+    idx = [pp.create_bus(net, vn_kv=mv_kv, name=b.get("name", f"B{i}"))
+           for i, b in enumerate(buses)]
+    std = f"{sn_mva:g} MVA 110/{int(mv_kv)} kV"
+    pp.create_transformer(net, b_hv, idx[slack], std_type=std, name="UW")
+    for l in lines:
+        pp.create_line_from_parameters(
+            net, idx[l["from"]], idx[l["to"]],
+            length_km=max(float(l["length_km"]), 1e-4),
+            r_ohm_per_km=float(l["r_ohm_per_km"]), x_ohm_per_km=float(l["x_ohm_per_km"]),
+            c_nf_per_km=float(l.get("c_nf_per_km", 0.0)),
+            max_i_ka=float(l.get("max_i_ka", 0.3)) or 0.3)
+    for i, b in enumerate(buses):
+        if b.get("p_kw"):
+            p = float(b["p_kw"]) / 1000.0
+            pp.create_load(net, idx[i], p_mw=p, q_mvar=p * _TAN_PHI)
+        if b.get("gen_kw"):
+            pp.create_sgen(net, idx[i], p_mw=float(b["gen_kw"]) / 1000.0, q_mvar=0.0)
+
+    try:
+        pp.runpp(net)
+    except Exception as exc:
+        return {"available": True, "converged": False, "error": str(exc)}
+
+    return {
+        "available": True,
+        "converged": bool(net.converged),
+        "vm_min_pu": round(float(net.res_bus.vm_pu[1:].min()), 4),
+        "vm_max_pu": round(float(net.res_bus.vm_pu[1:].max()), 4),
+        "max_line_loading": (round(float(net.res_line.loading_percent.max()), 1)
+                             if len(net.line) else None),
+        "total_peak_mw": round(float(net.res_load.p_mw.sum()) if len(net.load) else 0.0, 4),
+        "total_gen_mw": round(float(net.res_sgen.p_mw.sum()) if len(net.sgen) else 0.0, 4),
+        "trafo_utilization": round(float(net.res_trafo.loading_percent.max()), 1),
+    }
+
+
 def slugify(name: str) -> str:
     s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     s = re.sub(r"[^a-zA-Z0-9_-]+", "-", s).strip("-").lower()

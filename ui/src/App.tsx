@@ -65,8 +65,17 @@ export default function App() {
   }, [hint]);
 
   // draft autosave: the MV layer cannot round-trip through gridformat yet, so
-  // the whole drawing persists in localStorage across reloads
+  // the whole drawing persists in localStorage across reloads. Only a tab in
+  // which the user actually EDITED writes the draft — an idle tab (e.g. a
+  // second window that merely restored it) must never clobber another tab's
+  // ongoing work with its own stale copy.
+  const dirtyRef = useRef(false);
+  const dispatchU: typeof dispatch = (a) => {
+    dirtyRef.current = true;   // a real edit happened in THIS tab
+    dispatch(a);
+  };
   useEffect(() => {
+    if (!dirtyRef.current) return;
     const id = setTimeout(() => {
       if (Object.keys(grid.nodes).length) {
         localStorage.setItem("gridedit.draft", JSON.stringify(grid));
@@ -89,20 +98,30 @@ export default function App() {
       if (!draft?.nodes || !Object.keys(draft.nodes).length) return;
       bumpSeq([...Object.keys(draft.nodes), ...draft.lines.map((l) => l.id)]);
       (async () => {
-        const pts = Object.values(draft.nodes).map((nd) => nd.pos);
+        // streets only matter for the LV layer (MV is free-flow) — and a big
+        // MV drawing can exceed the Overpass bbox cap, so prefer the LV bbox
+        // and clamp to a cap-sized box around the center as a last resort
+        const lvPts = Object.values(draft.nodes)
+          .filter((nd) => layerOf(nd) === "lv").map((nd) => nd.pos);
+        const pts = lvPts.length ? lvPts : Object.values(draft.nodes).map((nd) => nd.pos);
         const pad = 0.0015;
-        const w = Math.min(...pts.map((q) => q[0])) - pad;
-        const e = Math.max(...pts.map((q) => q[0])) + pad;
-        const s = Math.min(...pts.map((q) => q[1])) - pad;
-        const n = Math.max(...pts.map((q) => q[1])) + pad;
-        if ((n - s) * (e - w) <= 0.001) {
-          setPhase("loading");
-          try {
-            setArea(await api.osmArea(s, w, n, e));
-            setPhase("loaded");
-          } catch {
-            setPhase("idle");
-          }
+        let w = Math.min(...pts.map((q) => q[0])) - pad;
+        let e = Math.max(...pts.map((q) => q[0])) + pad;
+        let s = Math.min(...pts.map((q) => q[1])) - pad;
+        let n = Math.max(...pts.map((q) => q[1])) + pad;
+        const maxA = 0.001;
+        if ((n - s) * (e - w) > maxA) {
+          const cx = (w + e) / 2;
+          const cy = (s + n) / 2;
+          const half = Math.sqrt(maxA) / 2;
+          w = cx - half; e = cx + half; s = cy - half; n = cy + half;
+        }
+        setPhase("loading");
+        try {
+          setArea(await api.osmArea(s, w, n, e));
+          setPhase("loaded");
+        } catch {
+          setPhase("idle");
         }
         dispatch({ type: "merge", nodes: draft.nodes, lines: draft.lines });
         setHint(t("load.draft"));
@@ -133,17 +152,17 @@ export default function App() {
       if (active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName)) return;
       if (!selection) return;
       if (selection.kind === "multi") {
-        dispatch({ type: "deleteMany", nodeIds: selection.nodeIds, lineIds: selection.lineIds });
+        dispatchU({ type: "deleteMany", nodeIds: selection.nodeIds, lineIds: selection.lineIds });
         setSelection(null);
       } else if (selection.kind === "node") {
         if (grid.lines.some((l) => l.from === selection.id || l.to === selection.id)) {
           setHint(t("panel.deleteNodeHint"));
           return;
         }
-        dispatch({ type: "deleteNode", nodeId: selection.id });
+        dispatchU({ type: "deleteNode", nodeId: selection.id });
         setSelection(null);
       } else if (selection.kind === "line") {
-        dispatch({ type: "deleteLine", id: selection.id });
+        dispatchU({ type: "deleteLine", id: selection.id });
         setSelection(null);
       } else if (selection.kind === "cabinet") {
         if (grid.lines.some((l) => l.role === "service"
@@ -151,14 +170,14 @@ export default function App() {
           setHint(t("panel.deleteCabinetHint"));
           return;
         }
-        dispatch({ type: "demoteCabinet", nodeId: selection.id });
+        dispatchU({ type: "demoteCabinet", nodeId: selection.id });
         setSelection(null);
       } else if (selection.kind === "station") {
         if (grid.lines.some((l) => l.from === selection.id || l.to === selection.id)) {
           setHint(t("panel.deleteStationHint"));
           return;
         }
-        dispatch({ type: "deleteStation", nodeId: selection.id });
+        dispatchU({ type: "deleteStation", nodeId: selection.id });
         setSelection(null);
       }
     };
@@ -205,7 +224,7 @@ export default function App() {
         setPhase(area ? "loaded" : "idle");   // grid still loads, map may lack streets
       }
     }
-    dispatch({ type: "merge", nodes: part.nodes, lines: part.lines });
+    dispatchU({ type: "merge", nodes: part.nodes, lines: part.lines });
     setHint(t("load.done", { name: sourceName, n: Object.keys(part.nodes).length }));
     return true;
   };
@@ -220,7 +239,7 @@ export default function App() {
     setPhase("loading");
     try {
       setArea(await api.osmArea(s, w, n, e));
-      dispatch({ type: "reset" });                          // grid belongs to the old area
+      dispatchU({ type: "reset" });                          // grid belongs to the old area
       setSelection(null);
       setDrawFrom(null);
       setPhase("loaded");
@@ -244,7 +263,7 @@ export default function App() {
         return;
       }
       const id = newId("s");
-      dispatch({ type: "placeStation", id, pos });
+      dispatchU({ type: "placeStation", id, pos });
       setTool("pan");
       setSelection({ kind: "station", id });
       return;
@@ -273,7 +292,7 @@ export default function App() {
           const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
           const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
           const nodeId = newId("n");
-          dispatch({
+          dispatchU({
             type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
             geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
             kind: "junction",
@@ -316,7 +335,7 @@ export default function App() {
           const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
           const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
           const nodeId = newId("n");
-          dispatch({
+          dispatchU({
             type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
             geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
             kind: "junction",
@@ -357,7 +376,7 @@ export default function App() {
       }
       if (lengthM < 0.5) return;
       const toId = target ? target.id : newId("n");
-      dispatch({
+      dispatchU({
         type: "addLine", from: drawFrom, toId,
         toPos: target ? undefined : newPos,
         geometry, lengthM, cable: drawCable,
@@ -368,7 +387,7 @@ export default function App() {
     if (tool === "cabinet") {
       const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, lvEndpoint);
       if (near?.kind === "junction") {
-        dispatch({ type: "cabinetAtNode", nodeId: near.id });
+        dispatchU({ type: "cabinetAtNode", nodeId: near.id });
         setSelection({ kind: "cabinet", id: near.id });
         return;
       }
@@ -381,7 +400,7 @@ export default function App() {
       const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
       const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
       const nodeId = newId("c");
-      dispatch({
+      dispatchU({
         type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
         geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
       });
@@ -391,21 +410,21 @@ export default function App() {
     // ----- MV layer tools: everything places FREELY (no street snapping) -----
     if (tool === "hvstation") {
       const id = newId("u");
-      dispatch({ type: "placeHvStation", id, pos: p });
+      dispatchU({ type: "placeHvStation", id, pos: p });
       setTool("pan");
       setSelection({ kind: "node", id });
       return;
     }
     if (tool === "consumer") {
       const id = newId("v");
-      dispatch({ type: "placeConsumer", id, pos: p, ctype: "charge" });
+      dispatchU({ type: "placeConsumer", id, pos: p, ctype: "charge" });
       setTool("pan");
       setSelection({ kind: "node", id });
       return;
     }
     if (tool === "gen") {
       const id = newId("g");
-      dispatch({ type: "placeGen", id, pos: p, gtype: "wind" });
+      dispatchU({ type: "placeGen", id, pos: p, gtype: "wind" });
       setTool("pan");
       setSelection({ kind: "node", id });
       return;
@@ -420,7 +439,7 @@ export default function App() {
         const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
         const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
         const nodeId = newId("n");
-        dispatch({
+        dispatchU({
           type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
           geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
           kind: "junction",
@@ -475,7 +494,7 @@ export default function App() {
       const lengthM = distM(fromNode.pos, toPos);
       if (lengthM < 0.5) return;
       const toId = target ? target.id : newId("n");
-      dispatch({
+      dispatchU({
         type: "addLine", from: drawFrom, toId,
         toPos: target ? undefined : p,
         geometry: [fromNode.pos, toPos], lengthM, cable: mvCable, layer: "mv",
@@ -565,7 +584,7 @@ export default function App() {
       setHint(t("hint.noRoute"));
       return;
     }
-    dispatch({
+    dispatchU({
       type: "connectHouse", buildingId: b.id, nodeId: newId("h"), center: b.center,
       cabinetId: chosen.cabinetId, geometry: chosen.geometry, lengthM: chosen.lengthM,
       cable: serviceCable,
@@ -704,7 +723,7 @@ export default function App() {
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection}
                    onBoxSelect={onBoxSelect} />
         {selection && !openPanel && (
-          <SidePanel grid={grid} selection={selection} dispatch={dispatch}
+          <SidePanel grid={grid} selection={selection} dispatch={dispatchU}
                      onClose={() => setSelection(null)} />
         )}
         {openPanel === "export" && (

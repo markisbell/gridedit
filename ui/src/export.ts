@@ -5,7 +5,8 @@
 // electrically separate by rule). The chosen transformer rides along as the
 // extension field `trafo`.
 import {
-  DEFAULT_CABLE, DEFAULT_PEAK_KW, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
+  DEFAULT_CABLE, DEFAULT_HV_TRAFO, DEFAULT_PEAK_KW, DEFAULT_TRAFO,
+  MAIN_CABLES, MV_LINES, SERVICE_CABLES,
   layerOf, newId, stationsOf,
   type GridLine, type GridNode, type GridState,
 } from "./model";
@@ -123,6 +124,108 @@ export function toGridformatDocs(gAll: GridState, baseName: string): ExportSplit
     orphanLines: g.lines.filter((l) => !claimed.has(l.from)).length,
     hasMv,
   };
+}
+
+// ---------------------------------------------------------------------------
+// MV-layer check document (custom shape — gridformat has no MV representation
+// yet). One document per Umspannwerk component; MV/LV stations carry the
+// summed peak of their drawn LV grid (fallback: 50 % of the trafo rating).
+export interface MvDoc {
+  name: string;
+  mv_kv: number;
+  slack: number;
+  buses: { name: string; kind: string; geo: LonLat; sn_mva?: number; p_kw?: number; gen_kw?: number }[];
+  lines: {
+    from: number; to: number; length_km: number;
+    r_ohm_per_km: number; x_ohm_per_km: number; c_nf_per_km: number;
+    max_i_ka: number; type: string;
+  }[];
+}
+
+export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orphanMv: number } {
+  const hvs = Object.values(g.nodes).filter((n) => n.kind === "hvstation");
+  const mvAdj = new Map<string, string[]>();
+  for (const l of g.lines) {
+    if (layerOf(l) !== "mv") continue;
+    (mvAdj.get(l.from) ?? mvAdj.set(l.from, []).get(l.from)!).push(l.to);
+    (mvAdj.get(l.to) ?? mvAdj.set(l.to, []).get(l.to)!).push(l.from);
+  }
+  const lvAdj = new Map<string, string[]>();
+  for (const l of g.lines) {
+    if (layerOf(l) !== "lv") continue;
+    (lvAdj.get(l.from) ?? lvAdj.set(l.from, []).get(l.from)!).push(l.to);
+    (lvAdj.get(l.to) ?? lvAdj.set(l.to, []).get(l.to)!).push(l.from);
+  }
+  // a station's MV load = its LV grid's summed house peaks
+  const lvLoadKw = (stationId: string): number => {
+    const seen = new Set([stationId]);
+    const stack = [stationId];
+    let kw = 0;
+    while (stack.length) {
+      const n = stack.pop()!;
+      const nd = g.nodes[n];
+      if (nd?.kind === "house") kw += nd.peakKw ?? DEFAULT_PEAK_KW;
+      for (const m of lvAdj.get(n) ?? []) {
+        if (!seen.has(m)) {
+          seen.add(m);
+          stack.push(m);
+        }
+      }
+    }
+    return kw;
+  };
+
+  const claimed = new Set<string>();
+  const docs = hvs.map((uw, i) => {
+    const comp = new Set([uw.id]);
+    const stack = [uw.id];
+    while (stack.length) {
+      const n = stack.pop()!;
+      for (const m of mvAdj.get(n) ?? []) {
+        if (!comp.has(m)) {
+          comp.add(m);
+          stack.push(m);
+        }
+      }
+    }
+    comp.forEach((id) => claimed.add(id));
+    const ids = [uw.id, ...[...comp].filter((id) => id !== uw.id)];
+    const idx = new Map(ids.map((id, j) => [id, j]));
+    const buses = ids.map((id) => {
+      const n = g.nodes[id];
+      const base = { name: n.id, geo: n.pos };
+      if (n.kind === "hvstation") {
+        return { ...base, kind: "uw", sn_mva: (n.hvTrafo ?? DEFAULT_HV_TRAFO).snMva };
+      }
+      if (n.kind === "station") {
+        const kw = lvLoadKw(n.id);
+        return { ...base, kind: "station", p_kw: kw > 0 ? kw : 0.5 * (n.trafo ?? DEFAULT_TRAFO).sKva };
+      }
+      if (n.kind === "consumer") return { ...base, kind: "consumer", p_kw: n.consumer?.kw ?? 300 };
+      if (n.kind === "gen") return { ...base, kind: "gen", gen_kw: n.gen?.kw ?? 1000 };
+      return { ...base, kind: "junction" };
+    });
+    const lines = g.lines
+      .filter((l) => layerOf(l) === "mv" && comp.has(l.from) && comp.has(l.to))
+      .map((l) => {
+        const cab = MV_LINES.find((c) => c.type === l.cable) ?? MV_LINES[0];
+        return {
+          from: idx.get(l.from)!, to: idx.get(l.to)!,
+          length_km: +(l.lengthM / 1000).toFixed(6),
+          r_ohm_per_km: cab.r, x_ohm_per_km: cab.x, c_nf_per_km: cab.cNf,
+          max_i_ka: cab.imax, type: l.cable,
+        };
+      });
+    return {
+      name: hvs.length > 1 ? `${baseName}-ms-${i + 1}` : `${baseName}-ms`,
+      mv_kv: (uw.hvTrafo ?? DEFAULT_HV_TRAFO).mvKv, slack: 0, buses, lines,
+    };
+  });
+
+  const orphanMv = Object.values(g.nodes)
+    .filter((n) => layerOf(n) === "mv" && !claimed.has(n.id)).length
+    + g.lines.filter((l) => layerOf(l) === "mv" && !claimed.has(l.from)).length;
+  return { docs, orphanMv };
 }
 
 /** Inverse of toGridformatDocs for ONE document: map a gridformat LV grid
