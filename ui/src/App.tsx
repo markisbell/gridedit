@@ -216,7 +216,8 @@ export default function App() {
         setDrawFrom(null);
         return;
       }
-      const target = near && near.id !== drawFrom ? near : null;
+      let target: { id: string; pos: LonLat } | null =
+        near && near.id !== drawFrom ? near : null;
       if (target) {
         // the one hard rule: grids of different substations stay separate
         const sa = stationOf(grid, drawFrom);
@@ -224,6 +225,30 @@ export default function App() {
         if (sa && sb && sa !== sb) {
           setHint(t("hint.crossStation"));
           return;
+        }
+      }
+      if (!target && !free) {
+        // ending on an existing main cable taps it: split at the click point
+        // and connect there (Ctrl skips this for deliberately parallel runs)
+        const taps = grid.lines.filter((l) => l.from !== drawFrom && l.to !== drawFrom);
+        const gs = snapToGridLines(taps, p, graph.toM, NODE_JOIN_M);
+        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
+        if (gs && line) {
+          const sa = stationOf(grid, drawFrom);
+          const sb = stationOf(grid, line.from);
+          if (sa && sb && sa !== sb) {
+            setHint(t("hint.crossStation"));
+            return;
+          }
+          const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
+          const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
+          const nodeId = newId("n");
+          dispatch({
+            type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
+            geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
+            kind: "junction",
+          });
+          target = { id: nodeId, pos: gs.point };
         }
       }
       let geometry: LonLat[];

@@ -146,12 +146,16 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       const df = drawFromRef.current;
       const snap = ctrl ? null : snapToStreets(g, p, 30);
       let cursor = ctrl ? p : snap?.point ?? null;
-      if (tl === "line" && !df && !ctrl) {
-        // starting a chain: an existing node or cable under the cursor wins
-        // (clicking it taps in), so the marker sticks to it
+      if (tl === "line" && !ctrl) {
+        // an existing node or cable under the cursor wins (clicking taps in),
+        // so the marker sticks to it — when a chain is active, its own last
+        // segment is not a tap target
         const gr = gridRef.current;
         const near = nearestNode(gr, p, g.toM, 15);
-        const tap = near ? near.pos : snapToGridLines(gr.lines, p, g.toM, 20)?.point;
+        const tapLines = df ? gr.lines.filter((l) => l.from !== df && l.to !== df) : gr.lines;
+        const tap = near && near.id !== df
+          ? near.pos
+          : snapToGridLines(tapLines, p, g.toM, df ? 15 : 20)?.point;
         if (tap) cursor = tap;
       }
       showSnapMarker(cursor, ctrl);
@@ -315,7 +319,10 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       const mk = L.marker(ll(st.pos), {
         icon: L.divIcon({ className: "", html: `<div class="${cls}"></div>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       }).addTo(layer);
-      mk.on("click", () => {
+      mk.on("click", (ev) => {
+        // the marker handles the click COMPLETELY — without stopping the DOM
+        // bubble the map's click handler would process it a second time
+        L.DomEvent.stopPropagation(ev);
         const tl = toolRef.current;
         if (tl === "pan") {
           onSelectRef.current({ kind: "station", id: st.id });
