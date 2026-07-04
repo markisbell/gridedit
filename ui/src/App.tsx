@@ -88,32 +88,34 @@ export default function App() {
     }
   };
 
-  const onMapEdit = (p: LonLat, sn: Snap | null) => {
+  const onMapEdit = (p: LonLat, sn: Snap | null, free: boolean) => {
     if (!graph) return;
+    const distM = (a: LonLat, b: LonLat) => {
+      const am = graph.toM(a);
+      const bm = graph.toM(b);
+      return Math.hypot(bm[0] - am[0], bm[1] - am[1]);
+    };
     if (tool === "station") {
-      if (!sn) {
-        setHint(t("hint.offStreet"));
-        return;
-      }
       if (grid.stationId && grid.lines.length) {
         setHint(t("hint.stationLocked"));
         return;
       }
-      dispatch({ type: "placeStation", pos: sn.point });
+      const pos = free ? p : sn?.point;   // Ctrl -> exactly where clicked
+      if (!pos) {
+        setHint(t("hint.offStreet"));
+        return;
+      }
+      dispatch({ type: "placeStation", pos });
       setTool("pan");
       setSelection({ kind: "station" });
       return;
     }
     if (tool === "line") {
-      if (!sn) {
-        setHint(t("hint.offStreet"));
-        return;
-      }
       if (!grid.stationId) {
         setHint(t("hint.needStation"));
         return;
       }
-      const near = nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M);
+      const near = nearestNode(grid, free ? p : sn?.point ?? p, graph.toM, NODE_JOIN_M);
       if (!drawFrom) {
         if (near) setDrawFrom(near.id);
         else setHint(t("hint.lineStart"));
@@ -124,19 +126,44 @@ export default function App() {
         setDrawFrom(null);
         return;
       }
-      const fromSnap = snapToStreets(graph, fromNode.pos, 30);
       const target = near && near.id !== drawFrom ? near : null;
-      const toSnap = target ? snapToStreets(graph, target.pos, 30) : sn;
-      const route = fromSnap && toSnap ? routeOnStreets(graph, fromSnap, toSnap) : null;
-      if (!route) {
-        setHint(t("hint.noRoute"));
-        return;
+      let geometry: LonLat[];
+      let lengthM: number;
+      let newPos: LonLat | undefined;
+      if (free) {
+        // Ctrl held: straight segment to exactly where clicked (or the node hit)
+        const toPos = target ? target.pos : p;
+        geometry = [fromNode.pos, toPos];
+        lengthM = distM(fromNode.pos, toPos);
+        newPos = target ? undefined : p;
+      } else {
+        if (!sn && !target) {
+          setHint(t("hint.offStreet"));
+          return;
+        }
+        const fromSnap = snapToStreets(graph, fromNode.pos, 30);
+        const toSnap = target ? snapToStreets(graph, target.pos, 30) : sn;
+        const route = fromSnap && toSnap ? routeOnStreets(graph, fromSnap, toSnap) : null;
+        if (route) {
+          geometry = route.geometry;
+          lengthM = route.lengthM;
+        } else if (fromSnap && toSnap) {
+          setHint(t("hint.noRoute"));       // both on streets but unreachable
+          return;
+        } else {
+          // one endpoint sits off-street (Ctrl-placed earlier): straight segment
+          const toPos = target ? target.pos : toSnap!.point;
+          geometry = [fromNode.pos, toPos];
+          lengthM = distM(fromNode.pos, toPos);
+        }
+        newPos = target ? undefined : (toSnap ?? sn)!.point;
       }
+      if (lengthM < 0.5) return;
       const toId = target ? target.id : newId("n");
       dispatch({
         type: "addLine", from: drawFrom, toId,
-        toPos: target ? undefined : sn.point,
-        geometry: route.geometry, lengthM: route.lengthM, cable: drawCable,
+        toPos: target ? undefined : newPos,
+        geometry, lengthM, cable: drawCable,
       });
       setDrawFrom(toId);                                    // keep chaining
       return;
