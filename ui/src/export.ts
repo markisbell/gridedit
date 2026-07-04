@@ -6,7 +6,7 @@
 // extension field `trafo`.
 import {
   DEFAULT_CABLE, DEFAULT_PEAK_KW, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
-  newId, stationsOf,
+  layerOf, newId, stationsOf,
   type GridLine, type GridNode, type GridState,
 } from "./model";
 import type { LonLat } from "./types";
@@ -32,9 +32,19 @@ export interface ExportSplit {
   /** nodes/lines in components without any station — NOT exported */
   orphanNodes: number;
   orphanLines: number;
+  /** the drawing contains MV-layer elements (not exportable via gridformat yet) */
+  hasMv: boolean;
 }
 
-export function toGridformatDocs(g: GridState, baseName: string): ExportSplit {
+export function toGridformatDocs(gAll: GridState, baseName: string): ExportSplit {
+  // gridformat §1 covers LV grids only — the MV layer stays in the editor
+  const hasMv = Object.values(gAll.nodes).some((n) => layerOf(n) === "mv")
+    || gAll.lines.some((l) => layerOf(l) === "mv");
+  const g: GridState = {
+    nodes: Object.fromEntries(Object.entries(gAll.nodes)
+      .filter(([, n]) => layerOf(n) === "lv")),
+    lines: gAll.lines.filter((l) => layerOf(l) === "lv"),
+  };
   const stations = stationsOf(g);
   const adj = new Map<string, string[]>();
   for (const l of g.lines) {
@@ -111,6 +121,7 @@ export function toGridformatDocs(g: GridState, baseName: string): ExportSplit {
     docs,
     orphanNodes: Object.keys(g.nodes).filter((id) => !claimed.has(id)).length,
     orphanLines: g.lines.filter((l) => !claimed.has(l.from)).length,
+    hasMv,
   };
 }
 

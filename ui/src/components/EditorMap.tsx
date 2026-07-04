@@ -4,12 +4,21 @@ import "leaflet/dist/leaflet.css";
 import "leaflet-polylineoffset";
 import type { OsmArea, LonLat, Building } from "../types";
 import { snapToStreets, routeOnStreets, type StreetGraph, type Snap } from "../graph";
-import { lineOffsets, nearestNode, snapToGridLines, widthFor, type GridState, type Selection, type Tool } from "../model";
+import {
+  MV_LINES, layerOf, lineOffsets, mvEndpoint, nearestNode, snapToGridLines,
+  widthFor, type GridState, type Layer, type Selection, type Tool,
+} from "../model";
 
 const TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
 const CABLE_COLOR = "#1d4ed8";
+const MV_COLOR = "#9333ea";       // medium-voltage layer: violet
 const SELECT_COLOR = "#f2ae00";   // netzsim station amber
 const CABINET_COLOR = "#15803d";  // netzsim cabinet green
+const DIM = 0.25;                 // opacity of the inactive voltage layer
+
+const MV_TOOLS = new Set<Tool>(["hvstation", "mvline", "consumer", "gen"]);
+const isOverhead = (cable: string) =>
+  MV_LINES.find((c) => c.type === cable)?.kind === "overhead";
 
 const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
 
@@ -18,7 +27,7 @@ const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
  *  (3) the drawn grid — station, junctions, cabinets, street-routed cables and
  *  house service drops — with a snap cursor per tool and a dashed route
  *  preview while a line chain is being drawn. */
-export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect, onBoxSelect }: {
+export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, layer, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect, onBoxSelect }: {
   selecting: boolean;
   tool: Tool;
   area: OsmArea | null;
@@ -27,6 +36,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   selection: Selection | null;
   drawFromId: string | null;
   drawCable: string;
+  layer: Layer;
   onBbox: (s: number, w: number, n: number, e: number) => void;
   onSnapInfo: (p: LonLat | null) => void;
   onMapEdit: (p: LonLat, snap: Snap | null, free: boolean) => void;
@@ -52,6 +62,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   drawFromRef.current = drawFromId;
   const drawCableRef = useRef(drawCable);
   drawCableRef.current = drawCable;
+  const layerRef = useRef(layer);
+  layerRef.current = layer;
   const onBboxRef = useRef(onBbox);
   onBboxRef.current = onBbox;
   const onSnapRef = useRef(onSnapInfo);
@@ -130,7 +142,7 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
           color: "#2563eb", weight: 3, dashArray: "6 6", opacity: 0.65, interactive: false,
         }).addTo(map);
       }
-      previewRef.current.setStyle({ weight: widthFor(drawCableRef.current) });
+      previewRef.current.setStyle({ weight: widthFor(drawCableRef.current), color: "#2563eb" });
       previewRef.current.setLatLngs(geometry.map(ll));
     };
 
@@ -142,9 +154,40 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
       const g = graphRef.current;
       const tl = toolRef.current;
       const p: LonLat = [latlng.lng, latlng.lat];
-      if (!g || start || (tl !== "station" && tl !== "line" && tl !== "cabinet")) {
+      if (!g || start
+          || (tl !== "station" && tl !== "line" && tl !== "cabinet" && !MV_TOOLS.has(tl))) {
         if (snapRef.current) showSnapMarker(null);
         clearPreview();
+        return;
+      }
+      if (MV_TOOLS.has(tl)) {
+        // MV elements place freely; the marker sticks to connectable nodes
+        // and MV lines while laying an MS-Leitung
+        const gr = gridRef.current;
+        let cursor: LonLat = p;
+        if (tl === "mvline") {
+          const near = nearestNode(gr, p, g.toM, 15, mvEndpoint);
+          const df2 = drawFromRef.current;
+          const taps = df2 ? gr.lines.filter((l) => l.from !== df2 && l.to !== df2) : gr.lines;
+          const tap = near && near.id !== df2
+            ? near.pos
+            : snapToGridLines(taps, p, g.toM, 15, "mv")?.point;
+          if (tap) cursor = tap;
+        }
+        showSnapMarker(cursor, true);
+        const df2 = drawFromRef.current;
+        const fromNode = df2 ? gridRef.current.nodes[df2] : null;
+        if (tl === "mvline" && fromNode) {
+          if (!previewRef.current) {
+            previewRef.current = L.polyline([], {
+              color: MV_COLOR, weight: 3, dashArray: "6 6", opacity: 0.65, interactive: false,
+            }).addTo(map);
+          }
+          previewRef.current.setStyle({ color: MV_COLOR });
+          previewRef.current.setLatLngs([fromNode.pos, cursor].map(ll));
+        } else {
+          clearPreview();
+        }
         return;
       }
       if (tl === "cabinet") {
@@ -241,10 +284,14 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
         onSelectRef.current(null);
         return;
       }
+      const p: LonLat = [e.latlng.lng, e.latlng.lat];
+      if (MV_TOOLS.has(tl)) {
+        onMapEditRef.current(p, null, true);   // MV: always free placement
+        return;
+      }
       if (tl !== "station" && tl !== "line" && tl !== "cabinet") return;
       const g = graphRef.current;
       if (!g) return;
-      const p: LonLat = [e.latlng.lng, e.latlng.lat];
       onMapEditRef.current(p, snapToStreets(g, p, 30), !!e.originalEvent.ctrlKey);
     });
 
@@ -313,37 +360,68 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     const offsets = lineOffsets(grid.lines.filter((l) => l.role === "main"));
     const multiLines = selection?.kind === "multi" ? new Set(selection.lineIds) : null;
     const multiNodes = selection?.kind === "multi" ? new Set(selection.nodeIds) : null;
+    const active = layerRef.current;
     for (const line of ordered) {
+      const lLayer = layerOf(line);
+      const onActive = lLayer === active;
       const sel = (selection?.kind === "line" && selection.id === line.id)
         || !!multiLines?.has(line.id);
       const offset = line.role === "main" ? offsets.get(line.id) ?? 0 : 0;
+      const baseColor = lLayer === "mv" ? MV_COLOR : CABLE_COLOR;
       L.polyline(line.geometry.map(ll), {
-        color: sel ? SELECT_COLOR : CABLE_COLOR,
+        color: sel ? SELECT_COLOR : baseColor,
         weight: widthFor(line.cable, line.role) + (sel ? 1.5 : 0),
-        opacity: line.role === "service" ? 0.8 : 0.95,
+        opacity: !onActive ? DIM : line.role === "service" ? 0.8 : 0.95,
+        dashArray: lLayer === "mv" && isOverhead(line.cable) ? "10 6" : undefined,
         offset,
         interactive: false,
       }).addTo(layer);
       // an invisible fat twin carries the clicks — thin cables are hard to hit
-      const hit = L.polyline(line.geometry.map(ll), {
-        color: "#000", opacity: 0, weight: 14, offset,
-      }).addTo(layer);
-      hit.on("click", (ev) => {
-        if (toolRef.current !== "pan") return;   // in draw mode the map click handles it
-        L.DomEvent.stopPropagation(ev);
-        onSelectRef.current({ kind: "line", id: line.id });
-      });
+      // (only the active layer is clickable)
+      if (onActive) {
+        const hit = L.polyline(line.geometry.map(ll), {
+          color: "#000", opacity: 0, weight: 14, offset,
+        }).addTo(layer);
+        hit.on("click", (ev) => {
+          if (toolRef.current !== "pan") return; // in draw mode the map click handles it
+          L.DomEvent.stopPropagation(ev);
+          onSelectRef.current({ kind: "line", id: line.id });
+        });
+      }
     }
     for (const nd of Object.values(grid.nodes)) {
       if (nd.kind === "station") continue;
-      const active = nd.id === drawFromId;
-      if (nd.kind === "cabinet") {
-        const sel = (selection?.kind === "cabinet" && selection.id === nd.id)
-          || !!multiNodes?.has(nd.id);
+      const activeChain = nd.id === drawFromId;
+      const inMulti = !!multiNodes?.has(nd.id);
+      const ndLayer = layerOf(nd);
+      const onActive = ndLayer === active;
+      if (nd.kind === "hvstation" || nd.kind === "consumer" || nd.kind === "gen") {
+        // MV elements: divIcon markers (square UW, labeled consumer/gen chips)
+        const sel = (selection?.kind === "node" && selection.id === nd.id) || inMulti;
+        const label = nd.kind === "hvstation" ? "UW"
+          : nd.kind === "consumer" ? (nd.consumer?.ctype === "mall" ? "EKZ" : "HPC")
+          : nd.gen?.gtype === "wind" ? "W" : nd.gen?.gtype === "biogas" ? "B" : "PV";
+        const cls = `mv-marker ${nd.kind}${sel || activeChain ? " sel" : ""}${!onActive ? " dim" : ""}`;
+        const mk = L.marker(ll(nd.pos), {
+          icon: L.divIcon({ className: "", html: `<div class="${cls}">${label}</div>`, iconSize: [1, 1], iconAnchor: [0, 0] }),
+        }).addTo(layer);
+        mk.on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          const tl = toolRef.current;
+          if (tl === "pan" && onActive) {
+            onSelectRef.current({ kind: "node", id: nd.id });
+          } else if (tl === "mvline") {
+            onMapEditRef.current(nd.pos, null, true);
+          }
+        });
+      } else if (nd.kind === "cabinet") {
+        const sel = (selection?.kind === "cabinet" && selection.id === nd.id) || inMulti;
         const cm = L.circleMarker(ll(nd.pos), {
-          radius: sel || active ? 8 : 6,
-          color: sel || active ? SELECT_COLOR : CABINET_COLOR,
-          weight: 2.5, fillColor: "#86efac", fillOpacity: 1,
+          radius: sel || activeChain ? 8 : 6,
+          color: sel || activeChain ? SELECT_COLOR : CABINET_COLOR,
+          weight: 2.5, fillColor: "#86efac", fillOpacity: onActive ? 1 : DIM,
+          opacity: onActive ? 1 : DIM,
+          interactive: onActive,
         }).addTo(layer);
         cm.on("click", (ev) => {
           const tl = toolRef.current;
@@ -354,11 +432,12 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
           // in line/house mode the bubbled map click / building click handles it
         });
       } else {
-        const inMulti = !!multiNodes?.has(nd.id);
         L.circleMarker(ll(nd.pos), {
-          radius: nd.kind === "house" ? (inMulti ? 4 : 3) : active || inMulti ? 6 : 4,
-          color: active || inMulti ? SELECT_COLOR : CABLE_COLOR,
-          weight: 2, fillColor: "#ffffff", fillOpacity: 1, interactive: false,
+          radius: nd.kind === "house" ? (inMulti ? 4 : 3) : activeChain || inMulti ? 6 : 4,
+          color: activeChain || inMulti ? SELECT_COLOR : ndLayer === "mv" ? MV_COLOR : CABLE_COLOR,
+          weight: 2, fillColor: "#ffffff",
+          fillOpacity: onActive ? 1 : DIM, opacity: onActive ? 1 : DIM,
+          interactive: false,
         }).addTo(layer);
       }
     }
@@ -381,10 +460,13 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
         } else if (tl === "line") {
           const g = graphRef.current;   // start/close a chain at this station
           if (g) onMapEditRef.current(st.pos, snapToStreets(g, st.pos, 30), false);
+        } else if (tl === "mvline") {
+          // the station's MV/LV transformer is the MV load — connectable
+          onMapEditRef.current(st.pos, null, true);
         }
       });
     }
-  }, [grid, selection, drawFromId]);
+  }, [grid, selection, drawFromId, layer]);
 
   return <div ref={elRef} className="editor-map" />;
 }

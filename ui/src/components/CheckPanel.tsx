@@ -16,13 +16,16 @@ export default function CheckPanel({ grid, onClose }: {
   const [busy, setBusy] = useState(true);
   const [results, setResults] = useState<{ name: string; result: CheckResult }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [hasMv, setHasMv] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        const split = toGridformatDocs(grid, "netz");
+        if (!cancelled) setHasMv(split.hasMv);
         const out: { name: string; result: CheckResult }[] = [];
-        for (const doc of toGridformatDocs(grid, "netz").docs) {
+        for (const doc of split.docs) {
           out.push({ name: doc.name, result: await api.check(doc) });
         }
         if (!cancelled) setResults(out);
@@ -44,6 +47,7 @@ export default function CheckPanel({ grid, onClose }: {
         <button className="sp-close" onClick={onClose}>×</button>
       </div>
       {busy && <div className="sp-note">{t("export.checking")}</div>}
+      {hasMv && <div className="sp-note">{t("export.mvNote")}</div>}
       {results.map(({ name: docName, result }) => {
         const pf = result.powerflow;
         return (

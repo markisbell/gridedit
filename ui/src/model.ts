@@ -34,26 +34,73 @@ export const TRAFO_KVA = [100, 160, 250, 400, 630, 1000];
 export const HV_KV = [10, 20];
 export const DEFAULT_TRAFO = { sKva: 400, hvKv: 20 };
 
-export type Tool = "pan" | "area" | "station" | "line" | "cabinet" | "house";
+// ---------------------------------------------------------------------------
+// Medium-voltage layer: line catalogue (cables + overhead), HV/MV transformer
+// sizes, large consumers and generation units. MV lines are free-flow (no
+// street snapping) — real MV runs cross-country.
+export interface MvLine extends Cable {
+  kind: "cable" | "overhead";
+  cNf: number;   // nF/km (overhead lines are near-zero, cables are not)
+}
+
+export const MV_LINES: MvLine[] = [
+  { type: "NA2XS2Y 1x150 RM/25 12/20 kV", r: 0.206, x: 0.116, imax: 0.319, kind: "cable", cNf: 250 },
+  { type: "NA2XS2Y 1x240 RM/25 12/20 kV", r: 0.122, x: 0.112, imax: 0.417, kind: "cable", cNf: 304 },
+  { type: "70-AL1/11-ST1A 20.0", r: 0.4132, x: 0.339, imax: 0.29, kind: "overhead", cNf: 9.7 },
+  { type: "122-AL1/20-ST1A 20.0", r: 0.2376, x: 0.323, imax: 0.41, kind: "overhead", cNf: 10.3 },
+];
+export const DEFAULT_MV_LINE = "NA2XS2Y 1x150 RM/25 12/20 kV";
+
+// HV/MV substation (Umspannwerk): standard pandapower units, 110 kV primary.
+export const HV_TRAFO_MVA = [25, 40, 63];
+export const MV_KV_OPTIONS = [20, 10];
+export const DEFAULT_HV_TRAFO = { snMva: 40, mvKv: 20 };
+
+// Large MV consumers + generation units (defaults + sensible ranges, kW)
+export const CONSUMER_TYPES = {
+  mall: { defaultKw: 300 },
+  charge: { defaultKw: 300 },   // HPC park, 150-300 kW per user spec
+} as const;
+export const GEN_TYPES = {
+  wind: { defaultKw: 3000 },
+  biogas: { defaultKw: 500 },
+  pv: { defaultKw: 2000 },
+} as const;
+export type ConsumerType = keyof typeof CONSUMER_TYPES;
+export type GenType = keyof typeof GEN_TYPES;
+
+export type Layer = "lv" | "mv";
+export const layerOf = (x: { layer?: Layer }): Layer => x.layer ?? "lv";
+
+export type Tool =
+  | "pan" | "area"
+  | "station" | "line" | "cabinet" | "house"          // LV layer
+  | "hvstation" | "mvline" | "consumer" | "gen";      // MV layer
 
 export interface GridNode {
   id: string;
   pos: LonLat;             // snapped onto a street (houses: the building center)
-  kind: "station" | "junction" | "cabinet" | "house";
+  kind: "station" | "junction" | "cabinet" | "house"
+      | "hvstation" | "consumer" | "gen";
+  layer?: Layer;           // omitted = "lv" (backwards compatible)
   buildingId?: number;     // houses: which OSM building this connects
   peakKw?: number;         // houses: diversified peak load
-  trafo?: { sKva: number; hvKv: number };   // stations: the chosen unit
+  trafo?: { sKva: number; hvKv: number };   // LV stations: the chosen unit
+  hvTrafo?: { snMva: number; mvKv: number };            // Umspannwerk
+  consumer?: { ctype: ConsumerType; kw: number };       // large MV consumer
+  gen?: { gtype: GenType; kw: number };                 // MV generation unit
 }
 
 export interface GridLine {
   id: string;
   from: string;            // node ids
   to: string;              // service lines: `to` is always the house node
-  geometry: LonLat[];      // street-routed polyline
+  geometry: LonLat[];      // street-routed polyline (MV: free-flow segments)
   lengthM: number;
-  cable: string;           // type in MAIN_CABLES / SERVICE_CABLES (by role)
+  cable: string;           // type in MAIN/SERVICE (LV) or MV_LINES (MV)
   parallel: number;
   role: "main" | "service";
+  layer?: Layer;           // omitted = "lv"
 }
 
 export interface GridState {
@@ -65,6 +112,7 @@ export type Selection =
   | { kind: "station"; id: string }
   | { kind: "line"; id: string }
   | { kind: "cabinet"; id: string }
+  | { kind: "node"; id: string }                               // hvstation/consumer/gen
   | { kind: "multi"; nodeIds: string[]; lineIds: string[] };   // rectangle select
 
 const makeEmpty = (): GridState => ({ nodes: {}, lines: [] });
@@ -73,12 +121,17 @@ export const emptyGrid = makeEmpty();
 export const stationsOf = (g: GridState): GridNode[] =>
   Object.values(g.nodes).filter((n) => n.kind === "station");
 
-/** The station whose grid `nodeId` belongs to (BFS over all lines), or null
- *  for a floating component. Two different results = two separate grids that
- *  must never be connected. */
-export function stationOf(g: GridState, nodeId: string): string | null {
+/** The source whose grid `nodeId` belongs to on the given layer (BFS over
+ *  that layer's lines only), or null for a floating component. LV components
+ *  trace to a station (LV transformer), MV components to the Umspannwerk.
+ *  Two different results = two separate grids that must never be connected.
+ *  A station sits on BOTH layers (LV slack, MV load) — layer-scoped traversal
+ *  keeps the islands independent. */
+export function sourceOf(g: GridState, nodeId: string, layer: Layer): string | null {
+  const srcKind = layer === "mv" ? "hvstation" : "station";
   const adj = new Map<string, string[]>();
   for (const l of g.lines) {
+    if (layerOf(l) !== layer) continue;
     (adj.get(l.from) ?? adj.set(l.from, []).get(l.from)!).push(l.to);
     (adj.get(l.to) ?? adj.set(l.to, []).get(l.to)!).push(l.from);
   }
@@ -86,7 +139,7 @@ export function stationOf(g: GridState, nodeId: string): string | null {
   const stack = [nodeId];
   while (stack.length) {
     const n = stack.pop()!;
-    if (g.nodes[n]?.kind === "station") return n;
+    if (g.nodes[n]?.kind === srcKind) return n;
     for (const m of adj.get(n) ?? []) {
       if (!seen.has(m)) {
         seen.add(m);
@@ -97,14 +150,26 @@ export function stationOf(g: GridState, nodeId: string): string | null {
   return null;
 }
 
+export const stationOf = (g: GridState, nodeId: string): string | null =>
+  sourceOf(g, nodeId, "lv");
+
 let seq = 0;
 export const newId = (prefix: string) => `${prefix}${++seq}`;
+
+/** After restoring ids from a saved draft, move the counter past them so new
+ *  ids cannot collide. */
+export function bumpSeq(ids: Iterable<string>): void {
+  for (const id of ids) {
+    const m = /(\d+)$/.exec(id);
+    if (m) seq = Math.max(seq, parseInt(m[1], 10));
+  }
+}
 
 export type GridAction =
   | { type: "reset" }
   | { type: "placeStation"; id: string; pos: LonLat }
   | { type: "setTrafo"; nodeId: string; sKva?: number; hvKv?: number }
-  | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number; cable: string }
+  | { type: "addLine"; from: string; toId: string; toPos?: LonLat; geometry: LonLat[]; lengthM: number; cable: string; layer?: Layer }
   | { type: "setCable"; id: string; cable?: string; parallel?: number }
   | { type: "deleteLine"; id: string }
   | { type: "deleteStation"; nodeId: string }
@@ -114,7 +179,14 @@ export type GridAction =
   | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number; cable: string }
   | { type: "setHousePeak"; nodeId: string; peakKw: number }
   | { type: "merge"; nodes: Record<string, GridNode>; lines: GridLine[] }
-  | { type: "deleteMany"; nodeIds: string[]; lineIds: string[] };
+  | { type: "deleteMany"; nodeIds: string[]; lineIds: string[] }
+  | { type: "placeHvStation"; id: string; pos: LonLat }
+  | { type: "setHvTrafo"; nodeId: string; snMva?: number; mvKv?: number }
+  | { type: "placeConsumer"; id: string; pos: LonLat; ctype: ConsumerType }
+  | { type: "setConsumer"; nodeId: string; ctype?: ConsumerType; kw?: number }
+  | { type: "placeGen"; id: string; pos: LonLat; gtype: GenType }
+  | { type: "setGen"; nodeId: string; gtype?: GenType; kw?: number }
+  | { type: "deleteNode"; nodeId: string };   // hvstation/consumer/gen, no lines attached
 
 const servicesAt = (g: GridState, nodeId: string) =>
   g.lines.filter((l) => l.role === "service" && (l.from === nodeId || l.to === nodeId));
@@ -137,13 +209,15 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
     }
     case "addLine": {
       if (!g.nodes[a.from]) return g;
+      const layer = a.layer ?? "lv";
       const nodes = a.toPos
-        ? { ...g.nodes, [a.toId]: { id: a.toId, pos: a.toPos, kind: "junction" as const } }
+        ? { ...g.nodes, [a.toId]: { id: a.toId, pos: a.toPos, kind: "junction" as const, layer } }
         : g.nodes;
       if (!nodes[a.toId]) return g;
       const line: GridLine = {
         id: newId("l"), from: a.from, to: a.toId,
-        geometry: a.geometry, lengthM: a.lengthM, cable: a.cable, parallel: 1, role: "main",
+        geometry: a.geometry, lengthM: a.lengthM, cable: a.cable, parallel: 1,
+        role: "main", layer,
       };
       return { ...g, nodes, lines: [...g.lines, line] };
     }
@@ -157,7 +231,7 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       const lines = g.lines.filter((l) => l.id !== a.id);
       const used = new Set(lines.flatMap((l) => [l.from, l.to]));
       const nodes = Object.fromEntries(
-        Object.entries(g.nodes).filter(([id, n]) => n.kind === "station" || used.has(id)));
+        Object.entries(g.nodes).filter(([id, n]) => KEEP_UNUSED.has(n.kind) || used.has(id)));
       return { ...g, lines, nodes };
     }
     case "deleteStation": {
@@ -178,7 +252,10 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       lines.splice(idx, 1, partA, partB);
       return {
         ...g, lines,
-        nodes: { ...g.nodes, [a.nodeId]: { id: a.nodeId, pos: a.pos, kind: a.kind ?? "cabinet" } },
+        nodes: {
+          ...g.nodes,
+          [a.nodeId]: { id: a.nodeId, pos: a.pos, kind: a.kind ?? "cabinet", layer: layerOf(orig) },
+        },
       };
     }
     case "cabinetAtNode": {
@@ -224,27 +301,103 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       const lines = g.lines.filter((l) => !killL.has(l.id));
       const used = new Set(lines.flatMap((l) => [l.from, l.to]));
       const nodes = Object.fromEntries(Object.entries(g.nodes).filter(
-        ([id, n]) => !killN.has(id) && (n.kind === "station" || used.has(id))));
+        ([id, n]) => !killN.has(id) && (KEEP_UNUSED.has(n.kind) || used.has(id))));
       return { ...g, nodes, lines };
+    }
+    case "placeHvStation": {
+      if (g.nodes[a.id]) return g;
+      const node: GridNode = {
+        id: a.id, pos: a.pos, kind: "hvstation", layer: "mv",
+        hvTrafo: { ...DEFAULT_HV_TRAFO },
+      };
+      return { ...g, nodes: { ...g.nodes, [a.id]: node } };
+    }
+    case "setHvTrafo": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "hvstation") return g;
+      const cur = nd.hvTrafo ?? DEFAULT_HV_TRAFO;
+      const hvTrafo = { snMva: a.snMva ?? cur.snMva, mvKv: a.mvKv ?? cur.mvKv };
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, hvTrafo } } };
+    }
+    case "placeConsumer": {
+      if (g.nodes[a.id]) return g;
+      const node: GridNode = {
+        id: a.id, pos: a.pos, kind: "consumer", layer: "mv",
+        consumer: { ctype: a.ctype, kw: CONSUMER_TYPES[a.ctype].defaultKw },
+      };
+      return { ...g, nodes: { ...g.nodes, [a.id]: node } };
+    }
+    case "setConsumer": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "consumer" || !nd.consumer) return g;
+      const consumer = {
+        ctype: a.ctype ?? nd.consumer.ctype,
+        kw: a.kw ?? (a.ctype ? CONSUMER_TYPES[a.ctype].defaultKw : nd.consumer.kw),
+      };
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, consumer } } };
+    }
+    case "placeGen": {
+      if (g.nodes[a.id]) return g;
+      const node: GridNode = {
+        id: a.id, pos: a.pos, kind: "gen", layer: "mv",
+        gen: { gtype: a.gtype, kw: GEN_TYPES[a.gtype].defaultKw },
+      };
+      return { ...g, nodes: { ...g.nodes, [a.id]: node } };
+    }
+    case "setGen": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || nd.kind !== "gen" || !nd.gen) return g;
+      const gen = {
+        gtype: a.gtype ?? nd.gen.gtype,
+        kw: a.kw ?? (a.gtype ? GEN_TYPES[a.gtype].defaultKw : nd.gen.kw),
+      };
+      return { ...g, nodes: { ...g.nodes, [a.nodeId]: { ...nd, gen } } };
+    }
+    case "deleteNode": {
+      const nd = g.nodes[a.nodeId];
+      if (!nd || !["hvstation", "consumer", "gen"].includes(nd.kind)) return g;
+      if (g.lines.some((l) => l.from === a.nodeId || l.to === a.nodeId)) return g;
+      const nodes = { ...g.nodes };
+      delete nodes[a.nodeId];
+      return { ...g, nodes };
     }
   }
 }
 
-/** Nearest grid node within maxM metres of p (for connecting/continuing lines). */
+// node kinds that survive without any attached line (deliberately placed)
+const KEEP_UNUSED = new Set(["station", "hvstation", "consumer", "gen"]);
+
+/** Nearest grid node within maxM metres of p (for connecting/continuing
+ *  lines). `allow` filters candidates; default = everything except houses. */
 export function nearestNode(
   g: GridState, p: LonLat, toM: (q: LonLat) => [number, number], maxM: number,
+  allow?: (n: GridNode) => boolean,
 ): GridNode | null {
+  const ok = allow ?? ((n: GridNode) => n.kind !== "house");
   const pm = toM(p);
   let best: GridNode | null = null;
   let bd = Infinity;
   for (const nd of Object.values(g.nodes)) {
-    if (nd.kind === "house") continue;
+    if (!ok(nd)) continue;
     const nm = toM(nd.pos);
     const d = Math.hypot(nm[0] - pm[0], nm[1] - pm[1]);
     if (d < bd) { bd = d; best = nd; }
   }
   return bd <= maxM ? best : null;
 }
+
+/** Node kinds an MV line may start or end at: the Umspannwerk, MV junctions,
+ *  large consumers, generation units — and LV stations (their MV/LV
+ *  transformer is exactly the MV load). */
+export const mvEndpoint = (n: GridNode): boolean =>
+  n.kind === "hvstation" || n.kind === "consumer" || n.kind === "gen"
+  || n.kind === "station"
+  || (n.kind === "junction" && layerOf(n) === "mv");
+
+/** LV line endpoints: station, LV junction, cabinet. */
+export const lvEndpoint = (n: GridNode): boolean =>
+  (n.kind === "station" || n.kind === "cabinet"
+   || (n.kind === "junction" && layerOf(n) === "lv"));
 
 export interface GridSnap {
   lineId: string;
@@ -253,15 +406,17 @@ export interface GridSnap {
   vi: number;     // geometry vertex index the hit segment starts at
 }
 
-/** Nearest point on any drawn MAIN line's geometry (for cabinet placement). */
+/** Nearest point on any drawn MAIN line's geometry of the given layer
+ *  (cabinet placement, line tap-in). */
 export function snapToGridLines(
   lines: GridLine[], p: LonLat, toM: (q: LonLat) => [number, number], maxM: number,
+  layer: Layer = "lv",
 ): GridSnap | null {
   const pm = toM(p);
   let best: GridSnap | null = null;
   let bd2 = Infinity;
   for (const line of lines) {
-    if (line.role !== "main") continue;
+    if (line.role !== "main" || layerOf(line) !== layer) continue;
     for (let i = 0; i < line.geometry.length - 1; i++) {
       const a = line.geometry[i];
       const b = line.geometry[i + 1];
@@ -346,9 +501,12 @@ export function lineOffsets(lines: GridLine[]): Map<string, number> {
   return offset;
 }
 
-/** Map line weight: mains by cable cross-section, service drops thin. */
+/** Map line weight: mains by cable cross-section, service drops thin,
+ *  MV lines slightly heavier. */
 export const widthFor = (cable: string, role: "main" | "service" = "main"): number => {
   if (role === "service") return 1.5;
+  const mv = MV_LINES.findIndex((c) => c.type === cable);
+  if (mv >= 0) return 3 + mv * 0.3;
   const i = MAIN_CABLES.findIndex((c) => c.type === cable);
   return 2 + (i < 0 ? 1 : i) * 0.6;
 };

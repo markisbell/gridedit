@@ -163,6 +163,63 @@ button.on {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.55);
 }
 
+/* --- MV layer --- */
+
+.layer-switch {
+  display: flex;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.layer-switch button.on { border-color: var(--accent); }
+.layer-switch button.mv.on {
+  border-color: #9333ea;
+  background: #3b1d5c;
+}
+
+.topbar select.cable-pick.mv { border-color: #9333ea; }
+
+.mv-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  color: #fff;
+  background: #9333ea;
+  border: 2px solid #5b1d99;
+  white-space: nowrap;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.15);
+}
+
+.mv-marker.hvstation {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.mv-marker.consumer {
+  min-width: 22px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: #7c3aed;
+}
+
+.mv-marker.gen {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  border-radius: 50%;
+  background: #a855f7;
+}
+
+.mv-marker.sel { box-shadow: 0 0 0 3px rgba(242, 174, 0, 0.8); }
+.mv-marker.dim { opacity: 0.3; }
+
 /* --- element config panel --- */
 
 .sidepanel {

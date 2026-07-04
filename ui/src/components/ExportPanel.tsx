@@ -52,6 +52,9 @@ export default function ExportPanel({ grid, onClose }: {
       {orphans > 0 && (
         <div className="sp-note bad">{t("export.orphans", { n: orphans })}</div>
       )}
+      {split().hasMv && (
+        <div className="sp-note">{t("export.mvNote")}</div>
+      )}
       <button onClick={() => split().docs.forEach((d) => downloadGrid(d, d.name))}>
         {t("export.download")}
       </button>

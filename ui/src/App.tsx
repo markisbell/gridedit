@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "./api";
 import type { Building, LonLat, OsmArea } from "./types";
 import { buildStreetGraph, routeOnStreets, snapCandidates, snapToStreets, type Snap } from "./graph";
 import {
-  DEFAULT_CABLE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO, MAIN_CABLES, SERVICE_CABLES,
-  emptyGrid, gridReducer, nearestNode, newId, polyLen, snapToGridLines,
-  stationOf, stationsOf,
-  type Selection, type Tool,
+  DEFAULT_CABLE, DEFAULT_MV_LINE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO,
+  MAIN_CABLES, MV_LINES, SERVICE_CABLES,
+  bumpSeq, emptyGrid, gridReducer, layerOf, lvEndpoint, mvEndpoint, nearestNode,
+  newId, polyLen, snapToGridLines, sourceOf, stationOf, stationsOf,
+  type GridLine, type GridNode, type Layer, type Selection, type Tool,
 } from "./model";
 import { fromGridformat } from "./export";
 import CheckPanel from "./components/CheckPanel";
@@ -35,6 +36,8 @@ export default function App() {
   const [drawFrom, setDrawFrom] = useState<string | null>(null);
   const [drawCable, setDrawCable] = useState(DEFAULT_CABLE);          // laid by the line tool
   const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
+  const [mvCable, setMvCable] = useState(DEFAULT_MV_LINE);            // laid by the MV line tool
+  const [layer, setLayer] = useState<Layer>("lv");
   const [openPanel, setOpenPanel] = useState<"load" | "check" | "export" | null>(null);
   const [openMenu, setOpenMenu] = useState<"area" | "net" | "edit" | null>(null);
 
@@ -49,7 +52,10 @@ export default function App() {
     () => Object.values(grid.nodes).filter((n) => n.kind === "cabinet"), [grid]);
   const houses = useMemo(
     () => Object.values(grid.nodes).filter((n) => n.kind === "house"), [grid]);
-  const mains = useMemo(() => grid.lines.filter((l) => l.role === "main"), [grid]);
+  const mains = useMemo(
+    () => grid.lines.filter((l) => l.role === "main" && layerOf(l) === "lv"), [grid]);
+  const hvStations = useMemo(
+    () => Object.values(grid.nodes).filter((n) => n.kind === "hvstation"), [grid]);
 
   // transient hints fade out on their own
   useEffect(() => {
@@ -57,6 +63,53 @@ export default function App() {
     const id = setTimeout(() => setHint(null), 4000);
     return () => clearTimeout(id);
   }, [hint]);
+
+  // draft autosave: the MV layer cannot round-trip through gridformat yet, so
+  // the whole drawing persists in localStorage across reloads
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (Object.keys(grid.nodes).length) {
+        localStorage.setItem("gridedit.draft", JSON.stringify(grid));
+      } else {
+        localStorage.removeItem("gridedit.draft");
+      }
+    }, 400);
+    return () => clearTimeout(id);
+  }, [grid]);
+
+  // restore the draft once on startup (guarded against StrictMode double-mount)
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const raw = localStorage.getItem("gridedit.draft");
+    if (!raw) return;
+    try {
+      const draft = JSON.parse(raw) as { nodes: Record<string, GridNode>; lines: GridLine[] };
+      if (!draft?.nodes || !Object.keys(draft.nodes).length) return;
+      bumpSeq([...Object.keys(draft.nodes), ...draft.lines.map((l) => l.id)]);
+      (async () => {
+        const pts = Object.values(draft.nodes).map((nd) => nd.pos);
+        const pad = 0.0015;
+        const w = Math.min(...pts.map((q) => q[0])) - pad;
+        const e = Math.max(...pts.map((q) => q[0])) + pad;
+        const s = Math.min(...pts.map((q) => q[1])) - pad;
+        const n = Math.max(...pts.map((q) => q[1])) + pad;
+        if ((n - s) * (e - w) <= 0.001) {
+          setPhase("loading");
+          try {
+            setArea(await api.osmArea(s, w, n, e));
+            setPhase("loaded");
+          } catch {
+            setPhase("idle");
+          }
+        }
+        dispatch({ type: "merge", nodes: draft.nodes, lines: draft.lines });
+        setHint(t("load.draft"));
+      })();
+    } catch { /* corrupt draft — ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Escape ladder: menu -> panel -> line chain -> tool -> selection
   useEffect(() => {
@@ -81,6 +134,13 @@ export default function App() {
       if (!selection) return;
       if (selection.kind === "multi") {
         dispatch({ type: "deleteMany", nodeIds: selection.nodeIds, lineIds: selection.lineIds });
+        setSelection(null);
+      } else if (selection.kind === "node") {
+        if (grid.lines.some((l) => l.from === selection.id || l.to === selection.id)) {
+          setHint(t("panel.deleteNodeHint"));
+          return;
+        }
+        dispatch({ type: "deleteNode", nodeId: selection.id });
         setSelection(null);
       } else if (selection.kind === "line") {
         dispatch({ type: "deleteLine", id: selection.id });
@@ -197,8 +257,8 @@ export default function App() {
       // node lookup: what's under the cursor wins; only then the snapped street
       // point (a free-placed node can sit just off a street — the raw position
       // must find it even when the click would snap away from it)
-      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M)
-        ?? (!free && sn ? nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M) : null);
+      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, lvEndpoint)
+        ?? (!free && sn ? nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M, lvEndpoint) : null);
       if (!drawFrom) {
         if (near) {
           setDrawFrom(near.id);
@@ -306,7 +366,7 @@ export default function App() {
       return;
     }
     if (tool === "cabinet") {
-      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M);
+      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, lvEndpoint);
       if (near?.kind === "junction") {
         dispatch({ type: "cabinetAtNode", nodeId: near.id });
         setSelection({ kind: "cabinet", id: near.id });
@@ -326,15 +386,114 @@ export default function App() {
         geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
       });
       setSelection({ kind: "cabinet", id: nodeId });
+      return;
+    }
+    // ----- MV layer tools: everything places FREELY (no street snapping) -----
+    if (tool === "hvstation") {
+      const id = newId("u");
+      dispatch({ type: "placeHvStation", id, pos: p });
+      setTool("pan");
+      setSelection({ kind: "node", id });
+      return;
+    }
+    if (tool === "consumer") {
+      const id = newId("v");
+      dispatch({ type: "placeConsumer", id, pos: p, ctype: "charge" });
+      setTool("pan");
+      setSelection({ kind: "node", id });
+      return;
+    }
+    if (tool === "gen") {
+      const id = newId("g");
+      dispatch({ type: "placeGen", id, pos: p, gtype: "wind" });
+      setTool("pan");
+      setSelection({ kind: "node", id });
+      return;
+    }
+    if (tool === "mvline") {
+      if (!hvStations.length) {
+        setHint(t("hint.needHv"));
+        return;
+      }
+      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, mvEndpoint);
+      const mvSplit = (gs: NonNullable<ReturnType<typeof snapToGridLines>>, line: GridLine) => {
+        const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
+        const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
+        const nodeId = newId("n");
+        dispatch({
+          type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
+          geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
+          kind: "junction",
+        });
+        return nodeId;
+      };
+      if (!drawFrom) {
+        if (near) {
+          setDrawFrom(near.id);
+          return;
+        }
+        const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M, "mv");
+        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
+        if (gs && line) {
+          setDrawFrom(mvSplit(gs, line));
+          return;
+        }
+        setHint(t("hint.mvlineStart"));
+        return;
+      }
+      const fromNode = grid.nodes[drawFrom];
+      if (!fromNode) {
+        setDrawFrom(null);
+        return;
+      }
+      let target: { id: string; pos: LonLat } | null =
+        near && near.id !== drawFrom ? near : null;
+      if (target) {
+        const sa = sourceOf(grid, drawFrom, "mv");
+        const sb = sourceOf(grid, target.id, "mv");
+        if (sa && sb && sa !== sb) {
+          setHint(t("hint.crossHv"));
+          return;
+        }
+      }
+      if (!target) {
+        // ending on an existing MV line taps it (straight split)
+        const taps = grid.lines.filter((l) => l.from !== drawFrom && l.to !== drawFrom);
+        const gs = snapToGridLines(taps, p, graph.toM, NODE_JOIN_M, "mv");
+        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
+        if (gs && line) {
+          const sa = sourceOf(grid, drawFrom, "mv");
+          const sb = sourceOf(grid, line.from, "mv");
+          if (sa && sb && sa !== sb) {
+            setHint(t("hint.crossHv"));
+            return;
+          }
+          target = { id: mvSplit(gs, line), pos: gs.point };
+        }
+      }
+      const toPos = target ? target.pos : p;
+      const lengthM = distM(fromNode.pos, toPos);
+      if (lengthM < 0.5) return;
+      const toId = target ? target.id : newId("n");
+      dispatch({
+        type: "addLine", from: drawFrom, toId,
+        toPos: target ? undefined : p,
+        geometry: [fromNode.pos, toPos], lengthM, cable: mvCable, layer: "mv",
+      });
+      setDrawFrom(toId);
+      return;
     }
   };
 
   const onBoxSelect = (b: { s: number; w: number; n: number; e: number }) => {
     const inside = (p: LonLat) => p[0] >= b.w && p[0] <= b.e && p[1] >= b.s && p[1] <= b.n;
-    const nodeIds = Object.values(grid.nodes).filter((nd) => inside(nd.pos)).map((nd) => nd.id);
+    // rectangle select works on the ACTIVE layer only (stations are LV entities)
+    const nodeIds = Object.values(grid.nodes)
+      .filter((nd) => layerOf(nd) === layer && inside(nd.pos))
+      .map((nd) => nd.id);
     const ns = new Set(nodeIds);
     const lineIds = grid.lines
-      .filter((l) => ns.has(l.from) && ns.has(l.to))
+      .filter((l) => layerOf(l) === layer && ns.has(l.from) && ns.has(l.to))
       .map((l) => l.id);
     if (!nodeIds.length && !lineIds.length) {
       setSelection(null);
@@ -423,6 +582,9 @@ export default function App() {
     : tool === "line" ? (drawFrom ? t("hint.lineNext") : t("hint.lineStart"))
     : tool === "cabinet" ? t("hint.cabinet")
     : tool === "house" ? t("hint.houseClick")
+    : tool === "hvstation" ? t("hint.placeHv")
+    : tool === "mvline" ? (drawFrom ? t("hint.mvlineNext") : t("hint.mvlineStart"))
+    : tool === "consumer" || tool === "gen" ? t("hint.placeMv")
     : phase === "loading" ? t("status.loading")
     : phase === "loaded" && area ? t("status.loaded", {
         streets: area.streets.length, buildings: area.buildings.length,
@@ -457,10 +619,10 @@ export default function App() {
                      active: openPanel === "export", onClick: () => showPanel("export") },
                  ]} />
         <MenuTab label={t("menu.edit")}
-                 active={tool === "station" || tool === "line" || tool === "cabinet" || tool === "house"}
+                 active={tool !== "pan" && tool !== "area"}
                  open={openMenu === "edit"} onClose={() => setOpenMenu(null)}
                  onToggle={() => setOpenMenu(openMenu === "edit" ? null : "edit")}
-                 items={[
+                 items={layer === "lv" ? [
                    { label: t("tool.station"), disabled: phase !== "loaded",
                      active: tool === "station", onClick: () => toggleTool("station") },
                    { label: t("tool.line"), disabled: !stations.length,
@@ -469,7 +631,31 @@ export default function App() {
                      active: tool === "cabinet", onClick: () => toggleTool("cabinet") },
                    { label: t("tool.house"), disabled: !cabinets.length,
                      active: tool === "house", onClick: () => toggleTool("house") },
+                 ] : [
+                   { label: t("tool.hvstation"), disabled: phase !== "loaded",
+                     active: tool === "hvstation", onClick: () => toggleTool("hvstation") },
+                   { label: t("tool.mvline"), disabled: !hvStations.length,
+                     active: tool === "mvline", onClick: () => toggleTool("mvline") },
+                   { label: t("tool.consumer"), disabled: phase !== "loaded",
+                     active: tool === "consumer", onClick: () => toggleTool("consumer") },
+                   { label: t("tool.gen"), disabled: phase !== "loaded",
+                     active: tool === "gen", onClick: () => toggleTool("gen") },
                  ]} />
+        <div className="seg layer-switch" title={t("layer.title")}>
+          {(["lv", "mv"] as Layer[]).map((ly) => (
+            <button key={ly}
+                    className={(layer === ly ? "on " : "") + (ly === "mv" ? "mv" : "")}
+                    onClick={() => {
+                      if (layer === ly) return;
+                      setLayer(ly);
+                      setTool("pan");
+                      setDrawFrom(null);
+                      setSelection(null);
+                    }}>
+              {t(`layer.${ly}`)}
+            </button>
+          ))}
+        </div>
         {tool === "line" && (
           <select className="cable-pick" title={t("panel.cable")} value={drawCable}
                   onChange={(e) => setDrawCable(e.target.value)}>
@@ -490,6 +676,16 @@ export default function App() {
             ))}
           </select>
         )}
+        {tool === "mvline" && (
+          <select className="cable-pick mv" title={t("panel.cable")} value={mvCable}
+                  onChange={(e) => setMvCable(e.target.value)}>
+            {MV_LINES.map((c) => (
+              <option key={c.type} value={c.type}>
+                {c.kind === "overhead" ? "⌁ " : "▬ "}{c.type} · {Math.round(c.imax * 1000)} A
+              </option>
+            ))}
+          </select>
+        )}
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -503,7 +699,8 @@ export default function App() {
       <main className="content">
         <EditorMap selecting={tool === "area"} tool={tool} area={area} graph={graph}
                    grid={grid} selection={selection} drawFromId={drawFrom}
-                   drawCable={drawCable} onBbox={selectBbox} onSnapInfo={setSnap}
+                   drawCable={drawCable} layer={layer}
+                   onBbox={selectBbox} onSnapInfo={setSnap}
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection}
                    onBoxSelect={onBoxSelect} />
         {selection && !openPanel && (

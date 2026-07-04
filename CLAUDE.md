@@ -32,7 +32,20 @@ a real village and hand it to netzsim for live simulation:
    routes building → street → nearest cabinet; one per building; editable
    peak kW (default 1.2). Guard: the *line* tool rejects building clicks —
    houses connect only via cabinets.
-6. **Prüfen & Export** — gridformat **E-Check** + one-shot **pandapower peak
+6. **MV layer** (NS/MS switch in the topbar; inactive layer renders dimmed,
+   editing tools are layer-scoped): Umspannwerk 110/20 or 110/10 kV
+   (25/40/63 MVA std units) as the MV slack; **MS-Leitungen are free-flow**
+   (straight segments, never street-snapped) from a catalogue of NA2XS2Y
+   cables and AL1 overhead lines (overhead renders dashed, violet layer
+   color #9333ea); Großverbraucher (Einkaufszentrum/Schnellladepark,
+   50–1000 kW) and Erzeugungsanlagen (Wind/Biogas/PV-Park) place freely and
+   connect via MS-Leitung; **LV stations are valid MV endpoints** (their
+   MV/LV trafo is the MV load). Island rule per layer: two Umspannwerke's
+   grids must not connect (`sourceOf(grid, node, layer)`). The MV layer is
+   NOT part of gridformat export/check yet (panels show a note); the whole
+   drawing (incl. MV) survives reloads via a **localStorage draft autosave**
+   restored on startup.
+7. **Prüfen & Export** — gridformat **E-Check** + one-shot **pandapower peak
    solve** (voltage in 230-V base, max line loading, trafo utilisation);
    download JSON or save into netzsim's `data/user_grids/` where it appears
    in the grid browser ("Eigene" tab) **without restart**, trafo rating
