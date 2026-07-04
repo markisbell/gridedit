@@ -45,6 +45,7 @@ export interface ExportListItem {
   name: string;
   buses: number;
   houses: number;
+  mv?: boolean;               // an MV-layer export (format "gridedit-mv")
 }
 
 export const api = {
@@ -57,6 +58,8 @@ export const api = {
   checkMv: (doc: MvDoc) => post<CheckResult>("/check-mv", doc),
   /** Save the grid into netzsim's user-grids folder. */
   exportGrid: (doc: GridformatDoc) => post<ExportResult>("/export", doc),
+  /** Save an MV-layer document into the same folder. */
+  exportMvGrid: (doc: MvDoc) => post<ExportResult>("/export-mv", doc),
   /** Saved exports, reopenable in the editor. */
   exportsList: () => get<{ exports: ExportListItem[] }>("/exports"),
   exportsGet: (filename: string) => get<unknown>(`/exports/${encodeURIComponent(filename)}`),

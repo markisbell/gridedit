@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type ExportResult } from "../api";
-import { downloadGrid, toGridformatDocs } from "../export";
+import { downloadGrid, toGridformatDocs, toMvDocs } from "../export";
 import type { GridState } from "../model";
 
-/** Netz exportieren: name the grid, download the gridformat JSON, or save it
+/** Netz exportieren: name the grid, download the JSON files, or save them
  *  straight into netzsim's user-grids catalog. With several transformers the
- *  drawing splits into one document per station part; the E-Check verdict is
- *  stamped into saved files server-side. */
+ *  LV drawing splits into one gridformat document per station part; the MV
+ *  layer exports as its own document per Umspannwerk (stations become lumped
+ *  loads). E-Check verdicts are stamped into saved files server-side. */
 export default function ExportPanel({ grid, onClose }: {
   grid: GridState;
   onClose: () => void;
@@ -19,7 +20,10 @@ export default function ExportPanel({ grid, onClose }: {
   const [error, setError] = useState<string | null>(null);
 
   const split = () => toGridformatDocs(grid, name.trim() || "mein-netz");
+  const mv = () => toMvDocs(grid, name.trim() || "mein-netz");
   const orphans = split().orphanNodes + split().orphanLines;
+  const mvOrphans = mv().orphanMv;
+  const nMvDocs = mv().docs.length;
 
   const save = async () => {
     setBusy(true);
@@ -29,6 +33,9 @@ export default function ExportPanel({ grid, onClose }: {
       const out: ExportResult[] = [];
       for (const doc of split().docs) {
         out.push(await api.exportGrid(doc));
+      }
+      for (const doc of mv().docs) {
+        out.push(await api.exportMvGrid(doc));
       }
       setSaved(out);
     } catch (e) {
@@ -52,10 +59,14 @@ export default function ExportPanel({ grid, onClose }: {
       {orphans > 0 && (
         <div className="sp-note bad">{t("export.orphans", { n: orphans })}</div>
       )}
-      {split().hasMv && (
-        <div className="sp-note">{t("export.mvNote")}</div>
+      {mvOrphans > 0 && (
+        <div className="sp-note bad">{t("export.mvOrphans", { n: mvOrphans })}</div>
       )}
-      <button onClick={() => split().docs.forEach((d) => downloadGrid(d, d.name))}>
+      {nMvDocs > 0 && (
+        <div className="sp-note">{t("export.mvNote", { n: nMvDocs })}</div>
+      )}
+      <button onClick={() => [...split().docs, ...mv().docs]
+        .forEach((d) => downloadGrid(d, d.name))}>
         {t("export.download")}
       </button>
       <button className="primary" onClick={save} disabled={busy}>

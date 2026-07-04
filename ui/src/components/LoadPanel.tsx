@@ -55,7 +55,9 @@ export default function LoadPanel({ onLoad, onClose }: {
           {items.map((it) => (
             <button key={it.filename} onClick={() => loadSaved(it)}>
               {it.name}
-              <span className="muted"> · {it.buses}⚬ · {it.houses}⌂</span>
+              <span className="muted">
+                {it.mv ? ` · MS · ${it.buses}⚬ · ${it.houses}▾` : ` · ${it.buses}⚬ · ${it.houses}⌂`}
+              </span>
             </button>
           ))}
         </div>

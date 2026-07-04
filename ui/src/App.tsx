@@ -10,7 +10,7 @@ import {
   newId, polyLen, snapToGridLines, sourceOf, stationOf, stationsOf,
   type GridLine, type GridNode, type Layer, type Selection, type Tool,
 } from "./model";
-import { fromGridformat } from "./export";
+import { fromGridformat, fromMvDoc } from "./export";
 import CheckPanel from "./components/CheckPanel";
 import EditorMap from "./components/EditorMap";
 import ExportPanel from "./components/ExportPanel";
@@ -200,29 +200,38 @@ export default function App() {
   };
 
   const onLoadDoc = async (doc: unknown, sourceName: string): Promise<boolean> => {
+    const isMv = !!doc && typeof doc === "object"
+      && (doc as { format?: string }).format === "gridedit-mv";
     let part: ReturnType<typeof fromGridformat>;
     try {
-      part = fromGridformat(doc);
+      part = isMv ? fromMvDoc(doc) : fromGridformat(doc);
     } catch (e) {
       setHint(t("load.bad", { msg: String(e) }));
       return false;
     }
     // fetch the area AROUND the loaded grid so streets/buildings/graph cover
-    // it (works from a fresh page; the map pans to the drawing via fitBounds)
+    // it (works from a fresh page; the map pans to the drawing via fitBounds).
+    // A big MV drawing can exceed the Overpass cap — clamp to a cap-sized box
+    // around the center then (MV is free-flow, streets only matter for LV).
     const pts = Object.values(part.nodes).map((nd) => nd.pos);
     const pad = 0.0015;
-    const w = Math.min(...pts.map((p) => p[0])) - pad;
-    const e = Math.max(...pts.map((p) => p[0])) + pad;
-    const s = Math.min(...pts.map((p) => p[1])) - pad;
-    const n = Math.max(...pts.map((p) => p[1])) + pad;
-    if ((n - s) * (e - w) <= 0.001) {
-      setPhase("loading");
-      try {
-        setArea(await api.osmArea(s, w, n, e));
-        setPhase("loaded");
-      } catch {
-        setPhase(area ? "loaded" : "idle");   // grid still loads, map may lack streets
-      }
+    let w = Math.min(...pts.map((p) => p[0])) - pad;
+    let e = Math.max(...pts.map((p) => p[0])) + pad;
+    let s = Math.min(...pts.map((p) => p[1])) - pad;
+    let n = Math.max(...pts.map((p) => p[1])) + pad;
+    const maxA = 0.001;
+    if ((n - s) * (e - w) > maxA) {
+      const cx = (w + e) / 2;
+      const cy = (s + n) / 2;
+      const half = Math.sqrt(maxA) / 2;
+      w = cx - half; e = cx + half; s = cy - half; n = cy + half;
+    }
+    setPhase("loading");
+    try {
+      setArea(await api.osmArea(s, w, n, e));
+      setPhase("loaded");
+    } catch {
+      setPhase(area ? "loaded" : "idle");   // grid still loads, map may lack streets
     }
     dispatchU({ type: "merge", nodes: part.nodes, lines: part.lines });
     setHint(t("load.done", { name: sourceName, n: Object.keys(part.nodes).length }));

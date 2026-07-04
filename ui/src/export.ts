@@ -5,9 +5,11 @@
 // electrically separate by rule). The chosen transformer rides along as the
 // extension field `trafo`.
 import {
-  DEFAULT_CABLE, DEFAULT_HV_TRAFO, DEFAULT_PEAK_KW, DEFAULT_TRAFO,
+  CONSUMER_TYPES, DEFAULT_CABLE, DEFAULT_HV_TRAFO, DEFAULT_MV_LINE,
+  DEFAULT_PEAK_KW, DEFAULT_TRAFO, GEN_TYPES,
   MAIN_CABLES, MV_LINES, SERVICE_CABLES,
   layerOf, newId, stationsOf,
+  type ConsumerType, type GenType,
   type GridLine, type GridNode, type GridState,
 } from "./model";
 import type { LonLat } from "./types";
@@ -127,18 +129,27 @@ export function toGridformatDocs(gAll: GridState, baseName: string): ExportSplit
 }
 
 // ---------------------------------------------------------------------------
-// MV-layer check document (custom shape — gridformat has no MV representation
-// yet). One document per Umspannwerk component; MV/LV stations carry the
-// summed peak of their drawn LV grid (fallback: 50 % of the trafo rating).
+// MV-layer document (custom shape — gridformat has no MV representation yet).
+// One document per Umspannwerk component; MV/LV stations carry the summed
+// peak of their drawn LV grid (fallback: 50 % of the trafo rating). The
+// `format` marker lets consumers (netzsim's catalog, the editor's Laden)
+// tell MV exports apart from gridformat LV files.
 export interface MvDoc {
+  format: "gridedit-mv";
   name: string;
   mv_kv: number;
   slack: number;
-  buses: { name: string; kind: string; geo: LonLat; sn_mva?: number; p_kw?: number; gen_kw?: number }[];
+  buses: {
+    name: string; kind: string; geo: LonLat;
+    sn_mva?: number;           // uw: HV/MV transformer rating
+    sn_kva?: number;           // station: its MV/LV transformer rating
+    p_kw?: number; gen_kw?: number;
+    subtype?: string;          // consumer: mall|charge · gen: wind|biogas|pv
+  }[];
   lines: {
     from: number; to: number; length_km: number;
     r_ohm_per_km: number; x_ohm_per_km: number; c_nf_per_km: number;
-    max_i_ka: number; type: string;
+    max_i_ka: number; type: string; kind: string; geometry: LonLat[];
   }[];
 }
 
@@ -199,10 +210,18 @@ export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orpha
       }
       if (n.kind === "station") {
         const kw = lvLoadKw(n.id);
-        return { ...base, kind: "station", p_kw: kw > 0 ? kw : 0.5 * (n.trafo ?? DEFAULT_TRAFO).sKva };
+        const trafo = n.trafo ?? DEFAULT_TRAFO;
+        return { ...base, kind: "station", sn_kva: trafo.sKva,
+                 p_kw: kw > 0 ? kw : 0.5 * trafo.sKva };
       }
-      if (n.kind === "consumer") return { ...base, kind: "consumer", p_kw: n.consumer?.kw ?? 300 };
-      if (n.kind === "gen") return { ...base, kind: "gen", gen_kw: n.gen?.kw ?? 1000 };
+      if (n.kind === "consumer") {
+        return { ...base, kind: "consumer", subtype: n.consumer?.ctype ?? "mall",
+                 p_kw: n.consumer?.kw ?? 300 };
+      }
+      if (n.kind === "gen") {
+        return { ...base, kind: "gen", subtype: n.gen?.gtype ?? "pv",
+                 gen_kw: n.gen?.kw ?? 1000 };
+      }
       return { ...base, kind: "junction" };
     });
     const lines = g.lines
@@ -213,10 +232,11 @@ export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orpha
           from: idx.get(l.from)!, to: idx.get(l.to)!,
           length_km: +(l.lengthM / 1000).toFixed(6),
           r_ohm_per_km: cab.r, x_ohm_per_km: cab.x, c_nf_per_km: cab.cNf,
-          max_i_ka: cab.imax, type: l.cable,
+          max_i_ka: cab.imax, type: l.cable, kind: cab.kind, geometry: l.geometry,
         };
       });
     return {
+      format: "gridedit-mv" as const,
       name: hvs.length > 1 ? `${baseName}-ms-${i + 1}` : `${baseName}-ms`,
       mv_kv: (uw.hvTrafo ?? DEFAULT_HV_TRAFO).mvKv, slack: 0, buses, lines,
     };
@@ -282,8 +302,70 @@ export function fromGridformat(doc: unknown): { nodes: Record<string, GridNode>;
   return { nodes, lines };
 }
 
+/** Inverse of toMvDocs for ONE document: rebuild the MV layer in the editor.
+ *  The Umspannwerk keeps its rating/voltage, stations their MV/LV unit;
+ *  a station's drawn LV grid is NOT part of the MV doc (it lives in the
+ *  per-station gridformat files), so reloaded stations start LV-empty. */
+export function fromMvDoc(doc: unknown): { nodes: Record<string, GridNode>; lines: GridLine[] } {
+  const d = doc as Partial<MvDoc>;
+  if (!d || d.format !== "gridedit-mv" || !Array.isArray(d.buses) || !Array.isArray(d.lines)) {
+    throw new Error("not a gridedit MV grid (format/buses/lines missing)");
+  }
+  const mvKv = Number(d.mv_kv) || DEFAULT_HV_TRAFO.mvKv;
+
+  const nodes: Record<string, GridNode> = {};
+  const idOf: string[] = d.buses.map((b, i) => {
+    if (!Array.isArray(b.geo) || b.geo.length !== 2) {
+      throw new Error(`bus ${i} has no geo coordinates`);
+    }
+    const kind: GridNode["kind"] =
+      b.kind === "uw" ? "hvstation"
+      : b.kind === "station" ? "station"
+      : b.kind === "consumer" ? "consumer"
+      : b.kind === "gen" ? "gen"
+      : "junction";
+    const id = newId(
+      kind === "hvstation" ? "u" : kind === "consumer" ? "v"
+      : kind === "gen" ? "g" : kind === "station" ? "s" : "n");
+    const ctype: ConsumerType = b.subtype && b.subtype in CONSUMER_TYPES
+      ? b.subtype as ConsumerType : "mall";
+    const gtype: GenType = b.subtype && b.subtype in GEN_TYPES
+      ? b.subtype as GenType : "pv";
+    nodes[id] = {
+      id, pos: [b.geo[0], b.geo[1]], kind,
+      // stations live on the LV layer (they are dual: LV slack / MV load)
+      ...(kind === "station" ? {} : { layer: "mv" as const }),
+      ...(kind === "hvstation"
+        ? { hvTrafo: { snMva: Number(b.sn_mva) || DEFAULT_HV_TRAFO.snMva, mvKv } } : {}),
+      ...(kind === "station"
+        ? { trafo: { sKva: Number(b.sn_kva) || DEFAULT_TRAFO.sKva, hvKv: mvKv } } : {}),
+      ...(kind === "consumer"
+        ? { consumer: { ctype, kw: Number(b.p_kw) || CONSUMER_TYPES[ctype].defaultKw } } : {}),
+      ...(kind === "gen"
+        ? { gen: { gtype, kw: Number(b.gen_kw) || GEN_TYPES[gtype].defaultKw } } : {}),
+    };
+    return id;
+  });
+
+  const lines: GridLine[] = d.lines.map((l, li) => {
+    const from = idOf[l.from];
+    const to = idOf[l.to];
+    if (!from || !to) throw new Error(`line ${li} references an unknown bus`);
+    return {
+      id: newId("l"), from, to,
+      geometry: Array.isArray(l.geometry) && l.geometry.length >= 2
+        ? l.geometry.map((p) => [p[0], p[1]] as LonLat)
+        : [nodes[from].pos, nodes[to].pos],
+      lengthM: (Number(l.length_km) || 0) * 1000,
+      cable: l.type || DEFAULT_MV_LINE,
+      parallel: 1, role: "main", layer: "mv",
+    };
+  });
+  return { nodes, lines };
+}
+
 /** Browser download of a document as a JSON file. */
-export function downloadGrid(doc: GridformatDoc, filename: string): void {
+export function downloadGrid(doc: GridformatDoc | MvDoc, filename: string): void {
   const blob = new Blob([JSON.stringify(doc, null, 1)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

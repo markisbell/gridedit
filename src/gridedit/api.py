@@ -16,7 +16,7 @@ import httpx
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .gridcheck import export_dir, export_grid, run_check, run_check_mv
+from .gridcheck import export_dir, export_grid, export_grid_mv, run_check, run_check_mv
 from .osm import BboxTooLarge, fetch_area
 
 log = logging.getLogger("gridedit.api")
@@ -71,6 +71,15 @@ def export(doc: dict = Body(...), filename: str | None = Query(None)):
         raise HTTPException(422, f"not a valid gridformat grid: {exc!r}")
 
 
+@app.post("/export-mv")
+def export_mv(doc: dict = Body(...), filename: str | None = Query(None)):
+    """Save an MV-layer document (format 'gridedit-mv') into the same folder."""
+    try:
+        return export_grid_mv(doc, filename)
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise HTTPException(422, f"not a valid MV document: {exc!r}")
+
+
 @app.get("/exports")
 def exports_list():
     """Saved exports (the user-grids folder) — reopenable in the editor."""
@@ -82,9 +91,12 @@ def exports_list():
                 doc = json.loads(f.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
+            mv = doc.get("format") == "gridedit-mv"
+            buses = doc.get("buses", [])
             out.append({"filename": f.name, "name": doc.get("name", f.stem),
-                        "buses": len(doc.get("buses", [])),
-                        "houses": len(doc.get("loads", []))})
+                        "buses": len(buses), "mv": mv,
+                        "houses": (sum(1 for b in buses if b.get("p_kw"))
+                                   if mv else len(doc.get("loads", [])))})
     return {"exports": out}
 
 

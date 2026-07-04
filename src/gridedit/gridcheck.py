@@ -218,10 +218,26 @@ def export_grid(doc: dict, filename: str | None = None) -> dict:
     grid = Grid.from_dict(doc)                       # raises on malformed input
     rep = check_grid(grid, character=doc.get("character"))
     doc = dict(doc, echeck={"ok": rep.ok, "failures": [c.name for c in rep.failures]})
+    return _write_export(doc, filename)
+
+
+def export_grid_mv(doc: dict, filename: str | None = None) -> dict:
+    """Export an MV-layer document (``format: "gridedit-mv"``): run the MV
+    structural check, stamp the verdict, write into the same user-grids
+    folder. netzsim's catalog dispatches on the ``format`` marker."""
+    if doc.get("format") != "gridedit-mv":
+        raise ValueError("missing format='gridedit-mv'")
+    rep = run_check_mv(doc)["echeck"]
+    doc = dict(doc, echeck={"ok": rep["ok"],
+                            "failures": [c["name"] for c in rep["checks"] if not c["ok"]]})
+    return _write_export(doc, filename)
+
+
+def _write_export(doc: dict, filename: str | None) -> dict:
     slug = slugify(filename or doc.get("name") or "netz")
     out = export_dir()
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{slug}.json"
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"saved": str(path), "id": f"user_{slug}", "filename": path.name,
-            "echeck_ok": rep.ok}
+            "echeck_ok": doc["echeck"]["ok"]}

@@ -74,8 +74,8 @@ const en = {
     saved: "Saved: {{id}} — appears in netzsim's grid catalog",
     failed: "Error: {{msg}}",
     orphans: "{{n}} element(s) belong to no substation — they will NOT be exported.",
-    mvNote: "The MV layer is not part of the export yet — LV grids only.",
-    mvOrphans: "{{n}} MV element(s) not connected to any HV substation — not checked.",
+    mvNote: "The MV layer exports as its own grid file ({{n}}) — MV/LV stations become lumped loads.",
+    mvOrphans: "{{n}} MV element(s) not connected to any HV substation — neither checked nor exported.",
     genTotal: "generation {{v}} MW",
   },
   hint: {
@@ -216,8 +216,8 @@ const de: typeof en = {
     saved: "Gespeichert: {{id}} — erscheint im netzsim-Netzkatalog",
     failed: "Fehler: {{msg}}",
     orphans: "{{n}} Element(e) gehören zu keiner Station — sie werden NICHT exportiert.",
-    mvNote: "Die MS-Ebene ist noch nicht im Export enthalten — nur NS-Netze.",
-    mvOrphans: "{{n}} MS-Element(e) ohne Verbindung zum Umspannwerk — nicht geprüft.",
+    mvNote: "Die MS-Ebene wird als eigenes Netz exportiert ({{n}}) — MS/NS-Stationen werden zu Summenlasten.",
+    mvOrphans: "{{n}} MS-Element(e) ohne Verbindung zum Umspannwerk — weder geprüft noch exportiert.",
     genTotal: "Erzeugung {{v}} MW",
   },
   hint: {
