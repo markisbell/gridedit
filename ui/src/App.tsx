@@ -187,8 +187,28 @@ export default function App() {
       const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M)
         ?? (!free && sn ? nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M) : null);
       if (!drawFrom) {
-        if (near) setDrawFrom(near.id);
-        else setHint(t("hint.lineStart"));
+        if (near) {
+          setDrawFrom(near.id);
+          return;
+        }
+        // tap an existing main cable: split it at the click point (junction)
+        // and start the chain there — e.g. tying a free-placed station into
+        // an already drawn line
+        const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M);
+        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
+        if (gs && line) {
+          const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
+          const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
+          const nodeId = newId("n");
+          dispatch({
+            type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
+            geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
+            kind: "junction",
+          });
+          setDrawFrom(nodeId);
+          return;
+        }
+        setHint(t("hint.lineStart"));
         return;
       }
       const fromNode = grid.nodes[drawFrom];

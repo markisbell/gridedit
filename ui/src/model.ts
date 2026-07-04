@@ -107,7 +107,7 @@ export type GridAction =
   | { type: "setCable"; id: string; cable?: string; parallel?: number }
   | { type: "deleteLine"; id: string }
   | { type: "deleteStation"; nodeId: string }
-  | { type: "splitLine"; lineId: string; nodeId: string; pos: LonLat; geomA: LonLat[]; geomB: LonLat[]; lenA: number; lenB: number }
+  | { type: "splitLine"; lineId: string; nodeId: string; pos: LonLat; geomA: LonLat[]; geomB: LonLat[]; lenA: number; lenB: number; kind?: "cabinet" | "junction" }
   | { type: "cabinetAtNode"; nodeId: string }
   | { type: "demoteCabinet"; nodeId: string }
   | { type: "connectHouse"; buildingId: number; nodeId: string; center: LonLat; cabinetId: string; geometry: LonLat[]; lengthM: number; cable: string }
@@ -176,7 +176,7 @@ export function gridReducer(g: GridState, a: GridAction): GridState {
       lines.splice(idx, 1, partA, partB);
       return {
         ...g, lines,
-        nodes: { ...g.nodes, [a.nodeId]: { id: a.nodeId, pos: a.pos, kind: "cabinet" } },
+        nodes: { ...g.nodes, [a.nodeId]: { id: a.nodeId, pos: a.pos, kind: a.kind ?? "cabinet" } },
       };
     }
     case "cabinetAtNode": {

@@ -44,7 +44,7 @@ const en = {
   },
   hint: {
     placeStation: "Click a street position for the substation (hold Ctrl to place freely).",
-    lineStart: "Click the station or an existing node to start the line.",
+    lineStart: "Click a station, a node, or an existing cable (taps in) to start the line.",
     lineNext: "Click to route the next segment along the streets (Ctrl = straight, free placement) — Esc finishes.",
     offStreet: "No street nearby — click closer to a street.",
     noRoute: "No street route found to this point.",
@@ -128,7 +128,7 @@ const de: typeof en = {
   },
   hint: {
     placeStation: "Ortsnetzstation auf eine Straße setzen (Strg gedrückt = frei platzieren).",
-    lineStart: "Startpunkt anklicken: Station oder vorhandener Knoten.",
+    lineStart: "Startpunkt anklicken: Station, Knoten oder bestehende Leitung (wird angezapft).",
     lineNext: "Klicken setzt das nächste Segment entlang der Straßen (Strg = gerade, frei) — Esc beendet.",
     offStreet: "Keine Straße in der Nähe — näher an eine Straße klicken.",
     noRoute: "Keine Straßenroute zu diesem Punkt gefunden.",

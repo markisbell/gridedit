@@ -143,10 +143,18 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
         return;
       }
       // station / line: streets snap, or the raw position while Ctrl is held
-      const snap = ctrl ? null : snapToStreets(g, p, 30);
-      const cursor = ctrl ? p : snap?.point ?? null;
-      showSnapMarker(cursor, ctrl);
       const df = drawFromRef.current;
+      const snap = ctrl ? null : snapToStreets(g, p, 30);
+      let cursor = ctrl ? p : snap?.point ?? null;
+      if (tl === "line" && !df && !ctrl) {
+        // starting a chain: an existing node or cable under the cursor wins
+        // (clicking it taps in), so the marker sticks to it
+        const gr = gridRef.current;
+        const near = nearestNode(gr, p, g.toM, 15);
+        const tap = near ? near.pos : snapToGridLines(gr.lines, p, g.toM, 20)?.point;
+        if (tap) cursor = tap;
+      }
+      showSnapMarker(cursor, ctrl);
       const fromNode = df ? gridRef.current.nodes[df] : null;
       if (tl === "line" && fromNode && cursor) {
         if (ctrl) {
