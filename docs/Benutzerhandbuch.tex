@@ -1,0 +1,601 @@
+% Benutzerhandbuch — gridedit (Netz-Editor)
+% Übersetzen mit:  latexmk -pdf Benutzerhandbuch.tex
+\documentclass[11pt,a4paper,parskip=half]{scrreprt}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[ngerman]{babel}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{graphicx}
+\graphicspath{{img/}}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\definecolor{shell}{gray}{0.96}
+\definecolor{bsp}{RGB}{0,84,159}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{shell},
+  frame=single, framerule=0pt,
+  xleftmargin=6pt, xrightmargin=6pt,
+  aboveskip=8pt, belowskip=8pt,
+  breaklines=true,
+  literate={ü}{{\"u}}1 {ä}{{\"a}}1 {ö}{{\"o}}1 {ß}{{\ss}}1
+           {Ü}{{\"U}}1 {Ä}{{\"A}}1 {Ö}{{\"O}}1 {→}{{$\rightarrow$}}1
+           {Σ}{{$\Sigma$}}1 {≈}{{$\approx$}}1 {−}{{$-$}}1,
+}
+
+\newcommand{\ui}[1]{\textsf{\bfseries #1}}          % UI-Beschriftungen
+\newcommand{\api}[1]{\texttt{#1}}                    % Endpunkte / Pfade
+\emergencystretch=3em
+
+% Beispiel-Kasten: blaue Linien oben/unten, umbruchfähig
+\newenvironment{beispiel}[1][Beispiel]
+  {\par\medskip
+   {\color{bsp}\hrule height 0.8pt}\nopagebreak\smallskip
+   \noindent\textbf{\textsf{\textcolor{bsp}{#1}}}\quad\ignorespaces}
+  {\par\nopagebreak\smallskip{\color{bsp}\hrule height 0.8pt}\par\medskip}
+
+\title{gridedit --- Netz-Editor\\\Large Benutzerhandbuch}
+\subtitle{Verteilnetze von Hand auf OpenStreetMap zeichnen\\und im EchtzeitNetzSimulator simulieren}
+\author{}
+\date{Stand: Juli 2026}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+
+% ===================================================================
+\chapter{Einführung}
+
+\section{Was ist gridedit?}
+
+\emph{gridedit} ist ein interaktiver Editor für Verteilnetze: Auf
+einer echten OpenStreetMap-Karte wird ein Nieder- oder
+Mittelspannungsnetz von Hand gezeichnet --- Ortsnetzstation setzen,
+Kabel durch reale Straßen ziehen, Kabelverteiler einsetzen, Häuser
+anschließen. Das Ergebnis wird gegen die Regeln realer Netzplanung
+geprüft (\emph{E-Check} plus pandapower-Lastfluss bei Spitzenlast)
+und direkt in den Netzkatalog des
+\href{https://github.com/markisbell/EchtzeitNetzSimulator}{EchtzeitNetzSimulators}
+(netzsim) exportiert, wo es unter \ui{Eigene} sofort live simulierbar
+ist.
+
+Während netzsim mit \emph{generierten} Netzen arbeitet, ist gridedit
+das manuelle Gegenstück: Man baut das Netz selbst --- und lernt dabei,
+\emph{warum} reale Netze so aussehen, wie sie aussehen.
+
+\begin{beispiel}[Typische Lehraufgaben]
+\begin{itemize}[nosep]
+  \item Versorgen Sie diese Wohnstraße: Wo steht die Station, welcher
+    Querschnitt reicht für den Stammstrang, wie viele Kabelverteiler
+    braucht es?
+  \item Warum meldet der E-Check \glqq Hausanschlüsse kurz\grqq{} ---
+    und was kostet die Alternative (Hauptkabel verlängern) im
+    Vergleich?
+  \item Planen Sie einen 3-MW-Windpark ans eigene MS-Netz: Reicht das
+    40-MVA-Umspannwerk, und was passiert nachts bei Schwachlast?
+\end{itemize}
+\end{beispiel}
+
+\section{Aufbau}
+
+gridedit besteht aus einem schlanken Python-Backend (FastAPI, Port
+8010) und einer React/Leaflet-Oberfläche (Port 5180 im
+Entwicklungsmodus). Das Backend übernimmt drei Aufgaben: Es holt
+Straßen und Gebäude von Overpass/OpenStreetMap (mit lokalem Cache),
+es rechnet die Plausibilitätsprüfung, und es schreibt Exporte in den
+user-grids-Ordner von netzsim. Die eigentliche Zeichnung lebt
+vollständig im Browser.
+
+% ===================================================================
+\chapter{Installation und Start}
+
+Voraussetzungen: Python (mit venv), Node.js und ein Checkout der
+Schwester-Repositories (\texttt{gridgen} liefert das
+gridformat-Datenmodell, \texttt{EchtzeitNetzSimulator} den
+Export-Zielordner).
+
+\begin{lstlisting}
+# Backend (einmalig einrichten)
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e . -e ../gridgen
+pip install pandapower        # optional: aktiviert den Lastfluss-Check
+
+# Backend starten
+python -m gridedit.main       # -> http://127.0.0.1:8010
+
+# Frontend (zweites Terminal)
+cd ui
+npm install
+npm run dev                   # -> http://localhost:5180
+\end{lstlisting}
+
+Ohne pandapower läuft alles weiter --- die Prüfung zeigt dann
+\glqq pandapower nicht installiert --- nur E-Check\grqq{} und lässt
+den Lastfluss-Teil aus.
+
+\emph{Hinweise:} Die Gebietsauswahl braucht Internetzugang zu
+Overpass (einmal geladene Gebiete liegen im Plattencache
+\texttt{./cache/osm}). Der Export-Zielordner ist über die
+Umgebungsvariable \texttt{GRIDEDIT\_EXPORT\_DIR} einstellbar;
+Vorgabe ist \texttt{../EchtzeitNetzSimulator/data/user\_grids}
+(Fallback \texttt{./exports}, wenn netzsim nicht daneben liegt).
+
+% ===================================================================
+\chapter{Die Oberfläche im Überblick}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{ge-uebersicht}
+  \caption{gridedit mit einem geladenen Übungsnetz: Menüleiste
+    (\ui{Netzgebiet}, \ui{Netz}, \ui{Bearbeiten}), Ebenenumschalter
+    \ui{NS}/\ui{MS}, Sprachumschalter; unten die Statusleiste mit
+    Gebiets- und Netz-Zusammenfassung. Orange die
+    Ortsnetzstation, blau das Hauptkabel entlang der Straßen, grün
+    der Kabelverteiler.}
+  \label{fig:uebersicht}
+\end{figure}
+
+\begin{description}
+  \item[Menü \ui{Netzgebiet}] Bearbeitungsgebiet wählen oder
+    wechseln (Kapitel~\ref{ch:gebiet}).
+  \item[Menü \ui{Netz}] \ui{Netzabschnitt laden}, \ui{Plausibilität
+    des Netzes prüfen}, \ui{Netz exportieren}
+    (Kapitel~\ref{ch:pruefen}, \ref{ch:export}).
+  \item[Menü \ui{Bearbeiten}] die Zeichenwerkzeuge der aktiven
+    Ebene (Kapitel~\ref{ch:ns}, \ref{ch:ms}).
+  \item[\ui{NS} / \ui{MS}] schaltet zwischen Nieder- und
+    Mittelspannungsebene um; die jeweils inaktive Ebene wird gedimmt
+    dargestellt, Werkzeuge wirken immer nur auf die aktive Ebene.
+  \item[Statusleiste] links die Gebietsdaten (Straßen, Gebäude,
+    Straßengraph), rechts die laufende Netz-Zusammenfassung.
+\end{description}
+
+Bedienkonventionen, die überall gelten:
+
+\begin{itemize}[nosep]
+  \item \textbf{Klick} im Werkzeug \ui{Pan} wählt ein Element aus und
+    öffnet sein Seitenpanel; \textbf{Entf} löscht die Auswahl
+    (mit Schutzregeln, z.\,B. Station nur ohne angeschlossene
+    Leitungen).
+  \item \textbf{Shift + Ziehen} spannt ein Auswahlrechteck für die
+    Mehrfachauswahl auf --- so lassen sich z.\,B. ein Strang samt
+    Hausanschlüssen in einem Zug löschen.
+  \item \textbf{Esc} arbeitet sich stufenweise zurück: offenes Menü
+    $\rightarrow$ offenes Panel $\rightarrow$ laufender Kabelzug
+    $\rightarrow$ Werkzeug $\rightarrow$ Auswahl.
+  \item \textbf{Strg} gedrückt halten schaltet bei Station und
+    Kabeln auf freie Platzierung (ohne Straßen-Einrasten) um.
+\end{itemize}
+
+\emph{Automatisches Sichern:} Die Zeichnung wird laufend im Browser
+gespeichert und beim nächsten Öffnen wiederhergestellt (Meldung
+\glqq Zeichnung aus der letzten Sitzung wiederhergestellt\grqq).
+Dauerhaft und teilbar wird ein Netz erst durch den Export
+(Kapitel~\ref{ch:export}); außerdem teilen sich alle Browser-Tabs
+denselben Entwurf --- am besten in nur einem Tab zeichnen.
+
+% ===================================================================
+\chapter{Netzgebiet wählen}
+\label{ch:gebiet}
+
+Nach dem Start zeigt die Statusleiste \glqq Zu einem Ort zoomen, dann
+das Bearbeitungsgebiet wählen\grqq. Über \ui{Netzgebiet}
+$\rightarrow$ \ui{Gebiet wählen} zieht man ein Rechteck über dem
+gewünschten Ort auf; gridedit lädt dann Straßen und Gebäude aus
+OpenStreetMap und baut daraus den Straßengraphen, an dem später die
+Kabel entlanglaufen.
+
+Das Gebiet ist bewusst auf etwa Dorfgröße begrenzt (Meldung
+\glqq Gebiet zu groß\grqq{} bei zu großem Rechteck) --- das hält die
+Overpass-Abfragen schnell und die Zeichnung übersichtlich.
+\ui{Neues Gebiet} verwirft Gebiet und Zeichnung für einen
+Neuanfang.
+
+\begin{beispiel}
+Für das Übungsdorf Kappeln meldet die Statusleiste nach der Auswahl:
+\emph{122 Straßen · 379 Gebäude · Straßengraph: 368 Knoten /
+398 Kanten}. Jedes graue Gebäude ist damit anschließbar, jede Straße
+eine mögliche Kabeltrasse.
+\end{beispiel}
+
+% ===================================================================
+\chapter{Ein Niederspannungsnetz zeichnen}
+\label{ch:ns}
+
+Alle NS-Werkzeuge liegen im Menü \ui{Bearbeiten} (Ebene \ui{NS}
+aktiv). Der natürliche Ablauf folgt der Menüreihenfolge.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{ge-ns}
+  \caption{Nahaufnahme eines gezeichneten NS-Netzes mit geöffnetem
+    Stations-Panel: Ortsnetztransformator (orange, hier 400~kVA,
+    20/0,4~kV), Hauptkabel entlang Prinzenstraße und Querstraße,
+    Kabelverteiler (grün) und zwei Hausanschlüsse. Die Statusleiste
+    summiert: 1~Station · $\Sigma$~400~kVA · 475~m Kabel · 1~Schrank
+    · 2~Häuser.}
+  \label{fig:ns}
+\end{figure}
+
+\section{Transformator platzieren}
+
+Ein Klick auf eine Straße setzt die Ortsnetzstation --- sie rastet
+auf die Straße ein (mit gehaltener Strg-Taste ist freie Platzierung
+möglich, etwa für eine Station auf einem Grundstück). Im Seitenpanel
+werden \ui{Bemessungsleistung} und \ui{Oberspannung} gewählt:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Bemessungsleistung & 100 / 160 / 250 / 400 / 630 / 1000 kVA (DIN 42500) \\
+Oberspannung & 20 kV / 0,4 kV oder 10 kV / 0,4 kV \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Mehrere Stationen im selben Gebiet sind erlaubt --- jede versorgt
+ihre eigene Netzinsel. Die einzige harte Regel: \emph{Netze
+verschiedener Transformatoren dürfen nicht verbunden werden}; der
+Editor blockiert solche Klicks mit genau diesem Hinweis. Beim Export
+entsteht später eine Datei je Station.
+
+\section{Hauptkabel verlegen}
+
+\textbf{Zuerst den Kabeltyp wählen} (Auswahlfeld in der Werkzeugleiste),
+\emph{dann} verlegen --- jedes neue Segment erhält den gerade
+gewählten Typ. Der Katalog entspricht üblichen
+NAYY-Niederspannungskabeln:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Typ & R$'$ [$\Omega$/km] & X$'$ [$\Omega$/km] & I$_{max}$ [A] \\
+\midrule
+NAYY 4$\times$95 & 0{,}320 & 0{,}080 & 225 \\
+NAYY 4$\times$120 & 0{,}253 & 0{,}078 & 258 \\
+NAYY 4$\times$150 (Vorgabe) & 0{,}206 & 0{,}078 & 293 \\
+NAYY 3$\times$185/95 & 0{,}164 & 0{,}077 & 333 \\
+NAYY 3$\times$240/120 & 0{,}125 & 0{,}077 & 390 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Gezeichnet wird als Kette: Startpunkt anklicken (Transformator,
+vorhandener Knoten --- oder eine bestehende Leitung, die dann an
+dieser Stelle \emph{angezapft} wird und einen T-Abzweig bildet),
+danach setzt jeder Klick das nächste Ziel. Die Route folgt dabei
+automatisch dem kürzesten Straßenweg (mit gestrichelter
+Live-Vorschau); \textbf{Esc} beendet die Kette. Klickt man nahe
+($\leq$~15~m) an einen vorhandenen Knoten, wird dorthin verbunden ---
+so schließt man Ringe. Mit gehaltener \textbf{Strg}-Taste entsteht
+statt der Straßenroute ein gerades, frei platziertes Segment
+(z.\,B. für eine Querung über ein Feld).
+
+Verlaufen zwei Kabel in derselben Straße, stellt die Karte sie
+nebeneinander versetzt dar, damit beide sichtbar bleiben --- im
+Datenmodell liegen beide auf der Straßenachse. Im Seitenpanel einer
+Leitung lassen sich Kabeltyp und \ui{Parallelkabel} (mehrere
+Systeme im selben Graben) nachträglich ändern; die Länge wird
+angezeigt.
+
+\section{Kabelverteiler einsetzen}
+
+Ein Klick auf ein Hauptkabel setzt an dieser Stelle einen
+Kabelverteilerschrank (grün); die beiden Kabelhälften erben den Typ.
+Ein Klick nahe einem vorhandenen Knick wandelt diesen Knoten um.
+Kabelverteiler sind die Anschlusspunkte für Häuser --- ohne
+Verteiler kein Hausanschluss. Löschen verwandelt den Schrank zurück
+in einen einfachen Knoten (gesperrt, solange Hausanschlüsse
+dranhängen: \glqq Erst die Hausanschlüsse löschen\grqq).
+
+\section{Hausanschlüsse setzen}
+
+Ein Klick auf ein Gebäude verbindet es über eine straßengeführte
+Anschlussleitung mit dem \emph{nächstgelegenen} Kabelverteiler ---
+ein Anschluss je Gebäude. Der Anschlusskabel-Katalog reicht von
+NAYY~4$\times$25 (107~A, Vorgabe) bis 4$\times$95 (225~A). Die
+\ui{Spitzenlast} je Haus (Vorgabe 4~kW, der durchmischte
+Haushaltswert) ist im Seitenpanel einstellbar --- ein Gewerbebetrieb
+bekommt z.\,B. 20~kW.
+
+Zwei eingebaute Leitplanken:
+
+\begin{itemize}[nosep]
+  \item Das \emph{Hauptkabel}-Werkzeug weist Gebäudeklicks ab:
+    \glqq Häuser werden über einen Kabelverteilerschrank
+    angeschlossen --- erst Schrank setzen, dann Häuser
+    anschließen.\grqq{} Häuser hängen nie direkt am Stammstrang.
+  \item Wird ein Anschluss ungewöhnlich lang, warnt der Editor:
+    \glqq Hausanschluss 62~m --- üblich sind $\leq$~35~m; ggf.\
+    näheren Schrank setzen.\grqq{} Der Anschluss wird trotzdem
+    gebaut --- die Bewertung übernimmt später der E-Check.
+\end{itemize}
+
+\begin{beispiel}[Ein Mini-Netz in fünf Minuten]
+Station (400~kVA) auf die Prinzenstraße, Hauptkabel NAYY
+4$\times$150 zwei Straßenzüge entlang, ein Kabelverteiler am
+Abzweig, zwei Gebäude anklicken --- fertig ist das Netz aus
+Abbildung~\ref{fig:ns}. Die Statusleiste bilanziert laufend mit:
+\emph{1~Station(en) · $\Sigma$~400~kVA · 2~Leitungen · 475~m Kabel ·
+1~Schränke · 2~Häuser}. Dass die beiden Hausanschlüsse hier zu lang
+geraten sind, wird der E-Check in Kapitel~\ref{ch:pruefen} monieren
+--- absichtlich stehengelassen, um den Prüfzyklus zu zeigen.
+\end{beispiel}
+
+% ===================================================================
+\chapter{Die Mittelspannungsebene}
+\label{ch:ms}
+
+Der Umschalter \ui{MS} in der Kopfleiste wechselt auf die violette
+Mittelspannungsebene; die NS-Zeichnung bleibt gedimmt sichtbar
+(Abbildung~\ref{fig:ms}). Das Menü \ui{Bearbeiten} zeigt nun die
+MS-Werkzeuge.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{ge-ms}
+  \caption{MS-Ebene aktiv: Umspannwerk (\ui{UW}) am Ortsrand,
+    MS-Kabel (durchgezogen) zur Ortsnetzstation, Freileitungen
+    (gestrichelt) zum Windpark (\ui{W}) und zum Schnellladepark
+    (\ui{HPC}). MS-Trassen folgen nicht den Straßen --- sie werden
+    frei geführt.}
+  \label{fig:ms}
+\end{figure}
+
+\begin{description}
+  \item[\ui{Umspannwerk platzieren (110 kV)}] der Einspeisepunkt der
+    MS-Ebene: HV/MS-Transformator mit 25, 40 oder 63~MVA, wahlweise
+    110/20 oder 110/10~kV. Umspannwerke werden frei platziert.
+  \item[\ui{MS-Leitung verlegen}] verbindet MS-Elemente mit geraden,
+    frei geführten Segmenten (reale MS-Trassen laufen querfeldein,
+    nicht durch Wohnstraßen). Der Katalog bietet Kabel und
+    Freileitungen; Freileitungen werden gestrichelt dargestellt:
+    \begin{center}
+    \small
+    \begin{tabular}{@{}llr@{}}
+    \toprule
+    Typ & Art & I$_{max}$ [A] \\
+    \midrule
+    NA2XS2Y 1$\times$150 RM/25 12/20 kV & Kabel & 319 \\
+    NA2XS2Y 1$\times$240 RM/25 12/20 kV & Kabel & 417 \\
+    70-AL1/11-ST1A 20.0 & Freileitung & 290 \\
+    122-AL1/20-ST1A 20.0 & Freileitung & 410 \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+  \item[\ui{Großverbraucher setzen}] Einkaufszentrum oder
+    Schnellladepark (50--1000~kW, Vorgabe 300~kW) --- typische
+    MS-Direktanschlüsse.
+  \item[\ui{Erzeugungsanlage setzen}] Windpark (Vorgabe 3000~kW),
+    Biogasanlage (500~kW) oder Groß-PV (2000~kW).
+\end{description}
+
+Gezeichnete NS-Ortsnetzstationen sind gültige MS-Endpunkte: Ihr
+MS/NS-Transformator ist die MS-Last, dahinter hängt das gezeichnete
+Dorf. Wie auf der NS-Ebene gilt die Inselregel je Umspannwerk ---
+\glqq Netze verschiedener Umspannwerke dürfen nicht verbunden
+werden\grqq.
+
+\begin{beispiel}[Ein MS-Netz mit Rückspeisung]
+Umspannwerk 40~MVA 110/20~kV am Ortsrand, MS-Kabel zur
+Ortsnetzstation, Freileitungen zu einem 3-MW-Windpark und einem
+300-kW-Schnellladepark (Abbildung~\ref{fig:ms}). Nach Export und
+Laden in netzsim zeigt sich nachts das typische Bild moderner
+Verteilnetze: 2{,}1~MW Windeinspeisung bei nur $\approx$~90~kW Last
+--- rund 2~MW fließen \emph{rückwärts} durch das Umspannwerk ins
+110-kV-Netz.
+\end{beispiel}
+
+% ===================================================================
+\chapter{Plausibilität prüfen (E-Check)}
+\label{ch:pruefen}
+
+\ui{Netz} $\rightarrow$ \ui{Plausibilität des Netzes prüfen} erstellt
+für jede Station (und jedes Umspannwerk) einen eigenen Prüfbericht
+(Abbildung~\ref{fig:check}). Jeder Bericht besteht aus zwei Teilen:
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{ge-check}
+  \caption{Prüfbericht je Teilnetz: \texttt{netz-1} fällt durch
+    (Hausanschlüsse 81~m statt $\approx$30~m), besteht aber den
+    Lastfluss (230~V, 1{,}7\,\% Leitungsauslastung); das MS-Netz
+    \texttt{netz-ms} besteht mit 20{,}00--20{,}23~kV, 29{,}5\,\%
+    Leitungsauslastung und 3~MW Erzeugung --- die Spannung
+    \emph{steigt} Richtung Windpark.}
+  \label{fig:check}
+\end{figure}
+
+\begin{enumerate}
+  \item \textbf{Struktureller E-Check} --- die Handwerksregeln des
+    Netzbaus, jede einzeln als bestanden/durchgefallen gelistet:
+    \begin{itemize}[nosep]
+      \item \emph{Einspeisung (Slack)}: genau eine Station je Teilnetz;
+      \item \emph{zusammenhängend}: keine abgehängten Netzteile;
+      \item \emph{Verbraucher am Kabelverteiler}: Häuser nur über
+        Schränke;
+      \item \emph{Kabeltypen vergeben}, \emph{Leitungsgeometrie
+        vorhanden}, \emph{Leitungsparameter plausibel}: Längen,
+        Impedanzen und Belastbarkeiten in realistischen Bereichen;
+      \item \emph{Hausanschlüsse kurz}: Anschlussleitungen im
+        üblichen Rahmen (Richtwert $\approx$30~m im Mittel).
+    \end{itemize}
+    Für MS-Netze gelten angepasste Regeln (\emph{Einspeisung
+    (Umspannwerk)}, \emph{Lasten/Erzeugung angeschlossen}, \ldots).
+  \item \textbf{Lastfluss bei Spitzenlast} --- pandapower löst das
+    Netz mit \emph{allen} Häusern gleichzeitig auf Spitzenlast (die
+    Worst-Case-Annahme realer Netzplanung; MS-Netze mit explizit
+    modellierter 110-kV-Einspeisung). Ausgewiesen werden
+    Spannungsband, maximale Leitungsauslastung,
+    Trafo-Auslastung und ggf.\ Erzeugung.
+\end{enumerate}
+
+\begin{beispiel}[Ein FAIL lesen und beheben]
+In Abbildung~\ref{fig:check} fällt \texttt{netz-1} durch:
+\begin{lstlisting}
+x  Hausanschlüsse kurz -- mittlerer Hausanschluss 81 m
+   (Richtwert ~30 m); max. 81 m -- Hauptkabel näher an
+   die Verbraucher legen
+\end{lstlisting}
+Elektrisch ist das Netz dabei völlig unauffällig (230~V, 1{,}7\,\%
+Auslastung) --- der Befund ist \emph{wirtschaftlich}:
+Anschlussleitungen sind teurer und verlustreicher als nötig, weil
+das Hauptkabel zu weit weg endet. Behebung: Hauptkabel einen
+Straßenzug weiterziehen, dort einen Verteiler setzen, die Häuser neu
+anschließen --- der Punkt wird grün. Ein FAIL blockiert den Export
+nicht: Das Urteil wird in die Exportdatei gestempelt und in netzsim
+als Hinweis angezeigt, sodass auch bewusst \glqq schlechte\grqq{}
+Netze für den Unterricht nutzbar bleiben.
+\end{beispiel}
+
+% ===================================================================
+\chapter{Exportieren und Laden}
+\label{ch:export}
+
+\section{Netz exportieren}
+
+\ui{Netz} $\rightarrow$ \ui{Netz exportieren}: Netznamen vergeben,
+dann entweder \ui{Herunterladen (JSON)} oder \ui{In netzsim
+speichern} (Abbildung~\ref{fig:export}). Beim Speichern landen die
+Dateien im user-grids-Ordner und erscheinen \emph{ohne Neustart} im
+netzsim-Netzkatalog unter \ui{Eigene}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.85\textwidth]{ge-export}
+  \caption{Export-Panel: Bei vorhandener MS-Ebene weist das Panel
+    darauf hin, dass sie als eigenes Netz exportiert wird und
+    MS/NS-Stationen dort zu Summenlasten werden.}
+  \label{fig:export}
+\end{figure}
+
+Aufteilung der Dateien:
+
+\begin{itemize}[nosep]
+  \item \textbf{Je NS-Station eine Datei} (gridformat kennt genau
+    eine Einspeisung pro Netz): bei mehreren Stationen
+    \texttt{name-1}, \texttt{name-2}, \ldots{} Der gewählte
+    Transformator reist im \texttt{trafo}-Feld mit und wird von
+    netzsim übernommen statt automatisch dimensioniert.
+  \item \textbf{Je Umspannwerk eine MS-Datei} (\texttt{name-ms}):
+    Die NS-Ortsnetze gehen dort als Summenlast an ihrer Station ein;
+    netzsim modelliert die 110-kV-Einspeisung explizit und erzeugt
+    passende Tagesprofile (Wind böig, Biogas konstant, PV-Glocke,
+    Ladepark nachmittags).
+  \item Elemente, die zu keiner Station bzw.\ keinem Umspannwerk
+    gehören, werden \emph{nicht} exportiert --- das Panel warnt mit
+    ihrer Anzahl.
+\end{itemize}
+
+\section{Netzabschnitt laden}
+
+\ui{Netz} $\rightarrow$ \ui{Netzabschnitt laden} listet die
+gespeicherten Exporte (MS-Netze mit \ui{MS}-Badge) und bietet
+zusätzlich \ui{Lokale Datei öffnen} (Abbildung~\ref{fig:laden}).
+Beim Laden holt gridedit automatisch das OSM-Gebiet um das Netz und
+\textbf{mischt} die Datei in die aktuelle Zeichnung --- so setzt
+sich ein Mehr-Stationen-Export aus seinen Einzeldateien wieder
+zusammen, und ein MS-Export lässt sich über sein NS-Dorf legen.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.85\textwidth]{ge-laden}
+  \caption{\ui{Netzabschnitt laden}: gespeicherte Exporte aus dem
+    user-grids-Ordner mit Knoten-/Häuserzahl, MS-Netze mit Badge;
+    darunter der Import einer lokalen Datei.}
+  \label{fig:laden}
+\end{figure}
+
+\emph{Grenze des Formats:} Die Zuordnung Haus~$\leftrightarrow$
+OSM-Gebäude ist nicht Teil von gridformat --- nach dem Laden sind
+Häuser einfache Lastpunkte an ihren Koordinaten. Ebenso startet die
+NS-Seite einer aus einer MS-Datei geladenen Station leer (ihr Dorf
+steckt in den separaten NS-Dateien).
+
+% ===================================================================
+\chapter{Backend und Konfiguration}
+
+Das Backend ist bewusst klein; alle Endpunkte (Standard
+\texttt{http://127.0.0.1:8010}):
+
+{\small
+\begin{longtable}{@{}p{0.11\textwidth}p{0.30\textwidth}p{0.48\textwidth}@{}}
+\toprule
+Methode & Pfad & Beschreibung \\
+\midrule
+\endhead
+GET & \api{/health} & Diagnose \\
+GET & \api{/osm?s=\&w=\&n=\&e=} & Straßen + Gebäude der Bounding-Box
+  (Overpass-Proxy, Plattencache, Größenlimit) \\
+POST & \api{/check} & E-Check + Spitzenlast-Lastfluss (gridformat-Dokument) \\
+POST & \api{/check-mv} & MS-Prüfung inkl.\ 110-kV-Einspeisung \\
+POST & \api{/export} & NS-Netz in den user-grids-Ordner schreiben \\
+POST & \api{/export-mv} & MS-Netz in den user-grids-Ordner schreiben \\
+GET & \api{/exports} & gespeicherte Exporte auflisten \\
+GET & \api{/exports/\{datei\}} & einen Export laden (für \ui{Netzabschnitt laden}) \\
+\bottomrule
+\end{longtable}
+}
+
+Konfiguration über Umgebungsvariablen:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Variable & Vorgabe & Bedeutung \\
+\midrule
+\texttt{GRIDEDIT\_EXPORT\_DIR} &
+  \texttt{../EchtzeitNetzSimulator/}\allowbreak\texttt{data/user\_grids} &
+  Export-Zielordner \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ===================================================================
+\chapter{Fehlerbehebung}
+
+\begin{description}
+  \item[\glqq Gebiet zu groß\grqq{} beim Aufziehen] Das Rechteck
+    überschreitet das Overpass-Limit --- kleiner aufziehen (etwa ein
+    Dorf bzw.\ ein Stadtviertel).
+  \item[Gebietsladen schlägt fehl] Overpass ist nicht erreichbar
+    (Internet? Dienst überlastet?). Bereits geladene Gebiete kommen
+    aus dem Cache \texttt{./cache/osm} und funktionieren offline.
+  \item[\glqq Keine Straße in der Nähe\grqq{}] Der Klick lag zu weit
+    von einer Straße entfernt --- näher an eine Straße klicken oder
+    mit Strg frei platzieren.
+  \item[\glqq Netze verschiedener Transformatoren dürfen nicht
+    verbunden werden\grqq{}] Der Kabelzug würde zwei Netzinseln
+    koppeln. Gewollt ist das nie --- eine der beiden Stationen
+    löschen oder den Zug woanders enden lassen. (Auf der MS-Ebene
+    gilt dasselbe je Umspannwerk.)
+  \item[Gebäudeklick setzt keinen Anschluss] Entweder fehlt noch ein
+    Kabelverteiler (\glqq Zuerst einen Kabelverteilerschrank
+    setzen\grqq) oder das Gebäude ist bereits angeschlossen.
+  \item[Prüfung zeigt nur den E-Check] pandapower ist im Backend-venv
+    nicht installiert --- \texttt{pip install pandapower} und Backend
+    neu starten.
+  \item[Export erscheint nicht in netzsim] Zeigt
+    \texttt{GRIDEDIT\_EXPORT\_DIR} auf den user-grids-Ordner der
+    laufenden netzsim-Instanz? Ohne netzsim-Checkout daneben landet
+    der Export im Fallback \texttt{./exports}.
+  \item[Port 8010 ist belegt] Altprozess beenden; die Prozess-ID
+    liefert unter Windows \texttt{Get-Net\allowbreak TCPConnection}.
+  \item[Zwei Tabs, verschwundene Änderungen] Alle Tabs teilen sich
+    den automatisch gesicherten Entwurf --- nur in einem Tab
+    zeichnen; wichtige Stände exportieren.
+\end{description}
+
+\end{document}
