@@ -14,6 +14,7 @@ const CABLE_COLOR = "#1d4ed8";
 const MV_COLOR = "#9333ea";       // medium-voltage layer: violet
 const SELECT_COLOR = "#f2ae00";   // netzsim station amber
 const CABINET_COLOR = "#15803d";  // netzsim cabinet green
+const POWER_COLOR = "#0d9488";    // OSM power reference overlay: teal
 const DIM = 0.25;                 // opacity of the inactive voltage layer
 
 const MV_TOOLS = new Set<Tool>(["hvstation", "mvline", "consumer", "gen"]);
@@ -27,7 +28,7 @@ const ll = (p: LonLat) => [p[1], p[0]] as [number, number];
  *  (3) the drawn grid — station, junctions, cabinets, street-routed cables and
  *  house service drops — with a snap cursor per tool and a dashed route
  *  preview while a line chain is being drawn. */
-export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, layer, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect, onBoxSelect }: {
+export default function EditorMap({ selecting, tool, area, graph, grid, selection, drawFromId, drawCable, layer, showPower, powerTip, flyTo, onBbox, onSnapInfo, onMapEdit, onBuilding, onSelect, onBoxSelect }: {
   selecting: boolean;
   tool: Tool;
   area: OsmArea | null;
@@ -37,6 +38,9 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   drawFromId: string | null;
   drawCable: string;
   layer: Layer;
+  showPower: boolean;
+  powerTip: (kind: string, name?: string, voltage?: string) => string;
+  flyTo: { lat: number; lon: number; seq: number } | null;
   onBbox: (s: number, w: number, n: number, e: number) => void;
   onSnapInfo: (p: LonLat | null) => void;
   onMapEdit: (p: LonLat, snap: Snap | null, free: boolean) => void;
@@ -64,6 +68,8 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
   drawCableRef.current = drawCable;
   const layerRef = useRef(layer);
   layerRef.current = layer;
+  const powerTipRef = useRef(powerTip);
+  powerTipRef.current = powerTip;
   const onBboxRef = useRef(onBbox);
   onBboxRef.current = onBbox;
   const onSnapRef = useRef(onSnapInfo);
@@ -309,6 +315,13 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     if (el) el.style.cursor = selecting || tool !== "pan" ? "crosshair" : "";
   }, [selecting, tool]);
 
+  // Ortssuche: zum gewählten Treffer fliegen (Zoom 15 — Auswahl-Maßstab)
+  useEffect(() => {
+    if (flyTo && mapRef.current) {
+      mapRef.current.flyTo([flyTo.lat, flyTo.lon], 15, { duration: 1.2 });
+    }
+  }, [flyTo]);
+
   // render the loaded area: streets faint, buildings as clickable footprints
   useEffect(() => {
     const layer = areaLayerRef.current;
@@ -341,9 +354,34 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
         color: "#6b7480", weight: 1.6, opacity: 0.85, interactive: false,
       }).addTo(layer);
     }
+    // OSM power infrastructure — read-only reference overlay (teal). Lines
+    // and poles are non-interactive; stations get a hover tooltip but let
+    // clicks bubble through so drawing over them keeps working.
+    if (showPower && area.power) {
+      for (const pl of area.power.lines) {
+        L.polyline(pl.nodes.map(ll), {
+          color: POWER_COLOR, weight: pl.kind === "line" ? 2.4 : 1.8,
+          dashArray: pl.kind === "line" ? "10 5" : "5 4",
+          opacity: 0.9, interactive: false,
+        }).addTo(layer);
+      }
+      for (const p of area.power.poles) {
+        L.circleMarker(ll(p), {
+          radius: 1.8, color: POWER_COLOR, weight: 1, fillColor: POWER_COLOR,
+          fillOpacity: 0.9, interactive: false,
+        }).addTo(layer);
+      }
+      for (const st of area.power.stations) {
+        L.circleMarker(ll(st.pos), {
+          radius: 5, color: POWER_COLOR, weight: 2.5, fillColor: "#ffffff",
+          fillOpacity: 1, bubblingMouseEvents: true,
+        }).bindTooltip(powerTipRef.current(st.kind, st.name), { direction: "top" })
+          .addTo(layer);
+      }
+    }
     const [s, w, n, e] = area.bbox;
     map.fitBounds(L.latLngBounds([s, w], [n, e]).pad(0.05));
-  }, [area]);
+  }, [area, showPower]);
 
   // render the drawn grid: cables, service drops, junctions, cabinets, station
   useEffect(() => {

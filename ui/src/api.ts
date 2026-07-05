@@ -40,6 +40,13 @@ export interface ExportResult {
   filename: string;
 }
 
+export interface GeocodeHit {
+  name: string;
+  lat: number;
+  lon: number;
+  kind: string;
+}
+
 export interface ExportListItem {
   filename: string;
   name: string;
@@ -52,6 +59,8 @@ export const api = {
   /** Streets + buildings for the bbox (south, west, north, east). */
   osmArea: (s: number, w: number, n: number, e: number) =>
     get<OsmArea>(`/osm?s=${s.toFixed(5)}&w=${w.toFixed(5)}&n=${n.toFixed(5)}&e=${e.toFixed(5)}`),
+  /** Place-name search (Nominatim proxy) for the map search box. */
+  geocode: (q: string) => get<{ hits: GeocodeHit[] }>(`/geocode?q=${encodeURIComponent(q)}`),
   /** gridformat E-Check + peak-load power flow. */
   check: (doc: GridformatDoc) => post<CheckResult>("/check", doc),
   /** MV-layer structural check + peak power flow (110-kV feed + HV/MV trafo). */

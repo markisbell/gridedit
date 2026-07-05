@@ -110,7 +110,7 @@ button.on {
 }
 
 .lang-switch {
-  margin-left: auto;
+  margin-left: 8px;      /* die Ortssuche davor trägt das margin-left: auto */
   display: flex;
   gap: 4px;
 }
@@ -176,6 +176,60 @@ button.on {
   border-color: #9333ea;
   background: #3b1d5c;
 }
+
+/* OSM power reference overlay toggle */
+.pwr-toggle { margin-left: 6px; }
+.pwr-toggle.on {
+  border-color: #0d9488;
+  background: #103b36;
+}
+
+/* Ortssuche (Nominatim) */
+.place-search {
+  position: relative;
+  margin-left: auto;           /* rechtsbündig vor dem Sprachumschalter */
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.place-search input {
+  width: 200px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.place-search input:focus { border-color: var(--accent); outline: none; }
+
+.place-hits {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 260px;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 1200;
+}
+
+.place-hits button {
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.place-hits .muted { padding: 2px 6px; }
 
 .topbar select.cable-pick.mv { border-color: #9333ea; }
 

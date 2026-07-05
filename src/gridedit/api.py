@@ -17,7 +17,7 @@ from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .gridcheck import export_dir, export_grid, export_grid_mv, run_check, run_check_mv
-from .osm import BboxTooLarge, fetch_area
+from .osm import BboxTooLarge, fetch_area, geocode
 
 log = logging.getLogger("gridedit.api")
 
@@ -41,6 +41,15 @@ def osm(s: float = Query(...), w: float = Query(...),
         raise HTTPException(422, str(exc))
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Overpass request failed: {exc}")
+
+
+@app.get("/geocode")
+def geocode_place(q: str = Query(..., min_length=2, max_length=120)):
+    """Place-name search (Nominatim proxy, cached) for the map's search box."""
+    try:
+        return {"hits": geocode(q)}
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"geocoding failed: {exc}")
 
 
 @app.post("/check")

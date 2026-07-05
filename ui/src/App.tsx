@@ -16,6 +16,7 @@ import EditorMap from "./components/EditorMap";
 import ExportPanel from "./components/ExportPanel";
 import LoadPanel from "./components/LoadPanel";
 import MenuTab from "./components/MenuTab";
+import SearchBox from "./components/SearchBox";
 import SidePanel from "./components/SidePanel";
 
 const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
@@ -38,6 +39,9 @@ export default function App() {
   const [serviceCable, setServiceCable] = useState(DEFAULT_SERVICE_CABLE); // laid by the house tool
   const [mvCable, setMvCable] = useState(DEFAULT_MV_LINE);            // laid by the MV line tool
   const [layer, setLayer] = useState<Layer>("lv");
+  const [showPower, setShowPower] = useState(true);   // OSM-Referenz-Overlay
+  // Ziel der Ortssuche; seq erzwingt das Fliegen auch zum selben Ziel erneut
+  const [flyTo, setFlyTo] = useState<{ lat: number; lon: number; seq: number } | null>(null);
   const [openPanel, setOpenPanel] = useState<"load" | "check" | "export" | null>(null);
   const [openMenu, setOpenMenu] = useState<"area" | "net" | "edit" | null>(null);
 
@@ -684,6 +688,18 @@ export default function App() {
             </button>
           ))}
         </div>
+        {area?.power && (area.power.lines.length + area.power.stations.length
+                          + area.power.poles.length) > 0 && (
+          <button className={"pwr-toggle" + (showPower ? " on" : "")}
+                  title={t("power.title", {
+                    lines: area.power.lines.length,
+                    stations: area.power.stations.length,
+                    poles: area.power.poles.length,
+                  })}
+                  onClick={() => setShowPower((v) => !v)}>
+            ⚡ {t("power.toggle")}
+          </button>
+        )}
         {tool === "line" && (
           <select className="cable-pick" title={t("panel.cable")} value={drawCable}
                   onChange={(e) => setDrawCable(e.target.value)}>
@@ -714,6 +730,8 @@ export default function App() {
             ))}
           </select>
         )}
+        <SearchBox onGoto={(lat, lon) =>
+          setFlyTo((prev) => ({ lat, lon, seq: (prev?.seq ?? 0) + 1 }))} />
         <div className="lang-switch">
           {(["de", "en"] as const).map((lng) => (
             <button key={lng} className={i18n.language === lng ? "on" : ""}
@@ -727,7 +745,12 @@ export default function App() {
       <main className="content">
         <EditorMap selecting={tool === "area"} tool={tool} area={area} graph={graph}
                    grid={grid} selection={selection} drawFromId={drawFrom}
-                   drawCable={drawCable} layer={layer}
+                   drawCable={drawCable} layer={layer} showPower={showPower}
+                   flyTo={flyTo}
+                   powerTip={(kind, name, voltage) =>
+                     t(`power.${kind}`, { defaultValue: kind })
+                     + (voltage ? ` · ${voltage} V` : "")
+                     + (name ? ` · ${name}` : "")}
                    onBbox={selectBbox} onSnapInfo={setSnap}
                    onMapEdit={onMapEdit} onBuilding={onBuilding} onSelect={setSelection}
                    onBoxSelect={onBoxSelect} />

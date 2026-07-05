@@ -10,8 +10,21 @@
 OpenStreetMap, built for education/demos. You draw a real low-voltage grid on
 a real village and hand it to netzsim for live simulation:
 
+0. **Ort suchen** — topbar search box (right, next to DE/EN): Enter triggers
+   a Nominatim lookup (backend proxy `GET /geocode`, disk cache
+   `./cache/geocode`, deliberately no autocomplete per Nominatim policy);
+   clicking a hit flies the map there (zoom 15). `SearchBox.tsx` +
+   `EditorMap` `flyTo` prop (seq-counter so the same target re-flies).
 1. **Gebiet wählen** — drag a rectangle; streets + buildings come from
    Overpass (backend proxy, disk cache `./cache/osm`, bbox ≤ 0.001 deg²).
+   The same query also fetches the **mapped power infrastructure**
+   (`power=line/minor_line` ways, poles/towers, substations, transformer
+   towers) as a read-only teal REFERENCE overlay — students trace the real
+   grid where OSM has it. Topbar toggle "⚡ OSM-Netz" (only shown when the
+   area has any); lines dashed (HV thicker), stations as white/teal circles
+   with hover tooltip (kind + name/operator + voltage), poles as dots;
+   everything non-interactive resp. click-through, so drawing over it works.
+   Cache key is versioned ("v2") — pre-overlay cache entries refetch.
 2. **Station platzieren** — the Ortsnetzstation snaps onto a street (or is
    placed freely with Ctrl); rating 100–1000 kVA (DIN 42500 set), primary 10
    or 20 kV, **per station**. Multiple stations are allowed; each spans its
@@ -84,10 +97,11 @@ gridedit/
 │                             #   latexmk -pdf) + img/ screenshots
 ├── src/gridedit/
 │   ├── osm.py                # Overpass fetch_area (UA header!, cache, bbox guard)
+│   │                         #   + geocode (Nominatim proxy, cached)
 │   ├── gridcheck.py          # run_check + run_check_mv (E-Check + peak power-
 │   │                         #   flow), export_grid + export_grid_mv (echeck stamp)
-│   ├── api.py                # FastAPI :8010 — /health /osm /check /check-mv
-│   │                         #   /export /export-mv /exports /exports/{f}
+│   ├── api.py                # FastAPI :8010 — /health /osm /geocode /check
+│   │                         #   /check-mv /export /export-mv /exports /exports/{f}
 │   └── main.py               # uvicorn entry (console script `gridedit`)
 └── ui/                       # Vite+React+TS+Leaflet, port 5180, /api→:8010
     └── src/
@@ -149,3 +163,5 @@ tooling. Kill a stuck port via `Get-NetTCPConnection -LocalPort 8010`.
   (gridgen `pick_cable`), show ampacity headroom per line.
 - Fully interconnected MV+LV district export (today: MV doc lumps the LV
   grids as station loads); MATPOWER export lives in gridgen phase 3.
+- Import the OSM power overlay as editable elements (minor_line runs ->
+  MS-Leitungen, substations -> station suggestions) instead of trace-only.

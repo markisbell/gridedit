@@ -32,6 +32,18 @@ const en = {
     consumer: "Add large consumer",
     gen: "Add generation unit",
   },
+  search: {
+    placeholder: "Search place… (Enter)",
+    title: "Search a city/village by name and jump there (OpenStreetMap/Nominatim)",
+    none: "No match.",
+  },
+  power: {
+    toggle: "OSM grid",
+    title: "Show/hide the power infrastructure mapped in OpenStreetMap as a read-only reference ({{lines}} lines, {{stations}} stations, {{poles}} poles)",
+    substation: "Substation (OSM)",
+    transformer: "Transformer (OSM)",
+    transformer_tower: "Transformer tower (OSM)",
+  },
   load: {
     saved: "Saved grids (user-grids folder):",
     empty: "No saved grids yet.",
@@ -174,6 +186,18 @@ const de: typeof en = {
     mvline: "MS-Leitung verlegen",
     consumer: "Großverbraucher setzen",
     gen: "Erzeugungsanlage setzen",
+  },
+  search: {
+    placeholder: "Ort suchen… (Enter)",
+    title: "Stadt/Dorf per Name suchen und dorthin springen (OpenStreetMap/Nominatim)",
+    none: "Kein Treffer.",
+  },
+  power: {
+    toggle: "OSM-Netz",
+    title: "In OpenStreetMap kartierte Strominfrastruktur als Referenz ein-/ausblenden ({{lines}} Leitungen, {{stations}} Stationen, {{poles}} Masten)",
+    substation: "Trafostation (OSM)",
+    transformer: "Transformator (OSM)",
+    transformer_tower: "Turmstation (OSM)",
   },
   load: {
     saved: "Gespeicherte Netze (user-grids-Ordner):",
