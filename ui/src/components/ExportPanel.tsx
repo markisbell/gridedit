@@ -24,6 +24,10 @@ export default function ExportPanel({ grid, onClose }: {
   const orphans = split().orphanNodes + split().orphanLines;
   const mvOrphans = mv().orphanMv;
   const nMvDocs = mv().docs.length;
+  // stations whose drawn LV grid will be cross-referenced (lv_ref) — netzsim
+  // then splices the real street grid instead of a lumped load
+  const nLvRefs = mv().docs.reduce(
+    (n, d) => n + d.buses.filter((b) => b.lv_ref).length, 0);
 
   const save = async () => {
     setBusy(true);
@@ -64,6 +68,9 @@ export default function ExportPanel({ grid, onClose }: {
       )}
       {nMvDocs > 0 && (
         <div className="sp-note">{t("export.mvNote", { n: nMvDocs })}</div>
+      )}
+      {nLvRefs > 0 && (
+        <div className="sp-note ok">{t("export.lvRefNote", { n: nLvRefs })}</div>
       )}
       <button onClick={() => [...split().docs, ...mv().docs]
         .forEach((d) => downloadGrid(d, d.name))}>

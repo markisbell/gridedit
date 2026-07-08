@@ -145,6 +145,7 @@ export interface MvDoc {
     sn_kva?: number;           // station: its MV/LV transformer rating
     p_kw?: number; gen_kw?: number;
     subtype?: string;          // consumer: mall|charge · gen: wind|biogas|pv
+    lv_ref?: string;           // station: filename stem of its drawn LV grid
   }[];
   lines: {
     from: number; to: number; length_km: number;
@@ -153,8 +154,30 @@ export interface MvDoc {
   }[];
 }
 
+/** Mirror of the backend's ``slugify`` (gridcheck.py): exported files are
+ *  named by the slug, and ``lv_ref`` must match the saved filename stem. */
+function slugify(name: string): string {
+  const s = name.normalize("NFKD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  return s || "netz";
+}
+
 export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orphanMv: number } {
   const hvs = Object.values(g.nodes).filter((n) => n.kind === "hvstation");
+  // vertical integration (Phase 5): each station's drawn LV grid exports as
+  // its own gridformat file — named exactly like toGridformatDocs names it.
+  // Stations WITH a drawn LV grid reference that file via ``lv_ref``, so
+  // netzsim splices the real street grid instead of the lumped load.
+  const lvOnly: GridState = {
+    nodes: Object.fromEntries(Object.entries(g.nodes)
+      .filter(([, n]) => layerOf(n) === "lv")),
+    lines: g.lines.filter((l) => layerOf(l) === "lv"),
+  };
+  const lvStations = stationsOf(lvOnly);
+  const lvRefOf = new Map(lvStations.map((st, si) => [
+    st.id,
+    slugify(lvStations.length > 1 ? `${baseName}-${si + 1}` : baseName),
+  ]));
   const mvAdj = new Map<string, string[]>();
   for (const l of g.lines) {
     if (layerOf(l) !== "mv") continue;
@@ -211,8 +234,12 @@ export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orpha
       if (n.kind === "station") {
         const kw = lvLoadKw(n.id);
         const trafo = n.trafo ?? DEFAULT_TRAFO;
+        // a station with a drawn LV grid references its gridformat export;
+        // stations without houses stay lumped (p_kw fallback)
+        const ref = kw > 0 ? lvRefOf.get(n.id) : undefined;
         return { ...base, kind: "station", sn_kva: trafo.sKva,
-                 p_kw: kw > 0 ? kw : 0.5 * trafo.sKva };
+                 p_kw: kw > 0 ? kw : 0.5 * trafo.sKva,
+                 ...(ref ? { lv_ref: ref } : {}) };
       }
       if (n.kind === "consumer") {
         return { ...base, kind: "consumer", subtype: n.consumer?.ctype ?? "mall",
@@ -305,7 +332,9 @@ export function fromGridformat(doc: unknown): { nodes: Record<string, GridNode>;
 /** Inverse of toMvDocs for ONE document: rebuild the MV layer in the editor.
  *  The Umspannwerk keeps its rating/voltage, stations their MV/LV unit;
  *  a station's drawn LV grid is NOT part of the MV doc (it lives in the
- *  per-station gridformat files), so reloaded stations start LV-empty. */
+ *  per-station gridformat files), so reloaded stations start LV-empty.
+ *  ``lv_ref`` is deliberately ignored on reload: it is an export-time
+ *  artifact recomputed from the drawing on the next export. */
 export function fromMvDoc(doc: unknown): { nodes: Record<string, GridNode>; lines: GridLine[] } {
   const d = doc as Partial<MvDoc>;
   if (!d || d.format !== "gridedit-mv" || !Array.isArray(d.buses) || !Array.isArray(d.lines)) {
