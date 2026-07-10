@@ -1,36 +1,83 @@
-# gridedit — manual gridgen
+# gridedit — draw distribution grids on the map
 
-An **interactive LV-grid editor on OpenStreetMap**: the manual counterpart to
-the synthetic [`gridgen`](../gridgen) generator, producing the same
-**gridformat** JSON that [`EchtzeitNetzSimulator`](../EchtzeitNetzSimulator)
-(netzsim) consumes — so a hand-drawn grid can be simulated, equipped
-(batteries, meters, PV, EV) and saved as a teaching scenario immediately.
+An **interactive editor for low- and medium-voltage distribution grids on
+OpenStreetMap**: the manual counterpart to the synthetic
+[`gridgen`](../gridgen) generator. It produces the same **gridformat** JSON that
+[`EchtzeitNetzSimulator`](../EchtzeitNetzSimulator) (netzsim) consumes — so a
+hand-drawn grid can be simulated, equipped (batteries, meters, PV, EV) and saved
+as a teaching scenario immediately.
 
-## The editing flow
+## Two layers, one drawing
 
-1. **Choose an area** on the map (small bbox — a village); streets and
-   building footprints are fetched from the Overpass API and cached.
-2. **Place the substation transformer** (power rating from the standard
-   ladder, voltage rating 20/0.4 or 10/0.4 kV).
-3. **Draw lines that snap onto the streets** (shortest path along the street
-   graph between clicks); afterwards assign each line a **cable from the
-   standard sets** (gridgen's NAYY main + service catalogs).
-4. **Place cable cabinets and nodes** on the drawn lines and **connect each
-   house** to its cabinet via a service drop.
+gridedit edits both voltage levels, switchable in the editor:
 
-Structural validation reuses gridformat's E-Check; a one-shot pandapower
-solve provides an electrical sanity check.
+**Low voltage (NS)** — a street-routed 0.4 kV grid:
 
-## Status
+1. **Choose an area** on the map (a village-sized bbox); streets and building
+   footprints come from the Overpass API and are disk-cached. A place search
+   (Nominatim) and an optional **OSM power-infrastructure overlay** (⚡ toggle:
+   real substations, lines, transformers for the area) help you orient.
+2. **Place the substation transformer** (rating from the standard ladder,
+   20/0.4 or 10/0.4 kV).
+3. **Draw cables that snap onto the streets** — the shortest path along the
+   street graph between clicks — then assign each a cable from gridgen's
+   standard NAYY main/service catalogs. Tap into an existing cable to branch,
+   rubber-band-select and bulk-delete, split components into islands.
+4. **Place cable cabinets and nodes**, then **connect each house** to its
+   cabinet with a service drop.
 
-Early scaffold. Working today: the FastAPI backend (`:8010`) with
-`GET /osm?s=&w=&n=&e=` — streets + buildings for a bbox (Overpass, disk-cached,
-size-limited). The Leaflet editor frontend is the next milestone.
+**Medium voltage (MS)** — a free-flowing 20 kV / 10 kV network: a 110-kV
+**Umspannwerk**, MV lines (own parameters + geometry), large consumers
+(shopping centre, HPC charging park) and generation (PV, wind, biogas), plus
+MV/LV **stations** that feed the drawn LV grids below.
+
+## Check and export
+
+- **E-Check** (`Netz → Plausibilität prüfen`) reuses gridformat's structural
+  rules and runs a one-shot pandapower peak solve as an electrical sanity check
+  (in German). Verdicts are stamped into the exported files.
+- **Export** (`Netz → exportieren`) writes, per substation, a **gridformat LV**
+  file, and per Umspannwerk a **`gridedit-mv`** file — straight into netzsim's
+  user-grid catalog (`NETZSIM_USER_GRIDS_DIR`), where they appear under the
+  **Eigene** tab without a restart. Exports reopen in the editor for further
+  editing.
+
+## Vertical coupling (netzsim splices the real grid)
+
+When a drawn MV/LV station has its own drawn LV grid, the MV export references it
+automatically via **`lv_ref`**. netzsim then **splices the real street-routed LV
+grid** onto that station (its own transformer, buildings as households, the
+station becomes a real Ortsnetz-Zelle) instead of a lumped load — a complete
+self-drawn vertical grid from 110 kV down to the house connection.
 
 ## Run
+
+### Windows: double-click launcher
+
+`start_gridedit.bat` starts the backend (:8010) and the Vite UI (:5180) in their
+own windows, runs `npm install` if needed, and opens the browser.
+
+### Manual
 
 ```bash
 python -m venv .venv && .venv\Scripts\activate
 pip install -e . -e ../gridgen        # gridformat + cable catalogs come from gridgen
 gridedit                               # backend on http://127.0.0.1:8010
+cd ui && npm install && npm run dev    # UI on http://localhost:5180 (dev proxy to :8010)
 ```
+
+## Layout
+
+```
+gridedit/
+├── src/gridedit/        # FastAPI backend: OSM fetch (Overpass), E-Check, export
+│   ├── api.py           #   /osm · /check · /check-mv · /export · /export-mv · /exports
+│   ├── osm.py           #   Overpass streets+buildings, disk cache, power overlay
+│   └── gridcheck.py     #   gridformat E-Check + MV structural check + file writing
+└── ui/src/              # React + Leaflet editor
+    ├── components/       #   EditorMap · SidePanel · MenuTab · Load/Check/ExportPanel · SearchBox
+    ├── model.ts · graph.ts · export.ts   # grid model, street routing, gridformat/MV serialisation
+```
+
+Grid file format and cable catalogs are the [`gridgen`](../gridgen) contract;
+the tool it feeds is [`EchtzeitNetzSimulator`](../EchtzeitNetzSimulator).
