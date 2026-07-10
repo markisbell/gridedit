@@ -15,6 +15,7 @@ import re
 import httpx
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from gridgen.cables import MAIN_CATALOG, SERVICE_CATALOG
 
 from .gridcheck import export_dir, export_grid, export_grid_mv, run_check, run_check_mv
 from .osm import BboxTooLarge, fetch_area, geocode
@@ -29,6 +30,14 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/catalogs")
+def catalogs():
+    """The LV cable catalogs, straight from gridgen (the single source of
+    truth) — the editor refreshes its built-in seed from this at startup,
+    so a gridgen catalog change propagates without touching the UI code."""
+    return {"main": MAIN_CATALOG, "service": SERVICE_CATALOG}
 
 
 @app.get("/osm")

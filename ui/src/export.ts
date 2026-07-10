@@ -145,7 +145,7 @@ export interface MvDoc {
     sn_kva?: number;           // station: its MV/LV transformer rating
     p_kw?: number; gen_kw?: number;
     subtype?: string;          // consumer: mall|charge · gen: wind|biogas|pv
-    lv_ref?: string;           // station: filename stem of its drawn LV grid
+    lv_ref?: string;           // station: its drawn LV grid's export name (backend slugs it)
   }[];
   lines: {
     from: number; to: number; length_km: number;
@@ -154,20 +154,14 @@ export interface MvDoc {
   }[];
 }
 
-/** Mirror of the backend's ``slugify`` (gridcheck.py): exported files are
- *  named by the slug, and ``lv_ref`` must match the saved filename stem. */
-function slugify(name: string): string {
-  const s = name.normalize("NFKD").replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
-  return s || "netz";
-}
-
 export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orphanMv: number } {
   const hvs = Object.values(g.nodes).filter((n) => n.kind === "hvstation");
   // vertical integration (Phase 5): each station's drawn LV grid exports as
   // its own gridformat file — named exactly like toGridformatDocs names it.
   // Stations WITH a drawn LV grid reference that file via ``lv_ref``, so
-  // netzsim splices the real street grid instead of the lumped load.
+  // netzsim splices the real street grid instead of the lumped load. The
+  // field carries the RAW export name; the backend owns the filename slugs
+  // and normalizes it on /export-mv (no slug logic is mirrored here).
   const lvOnly: GridState = {
     nodes: Object.fromEntries(Object.entries(g.nodes)
       .filter(([, n]) => layerOf(n) === "lv")),
@@ -176,7 +170,7 @@ export function toMvDocs(g: GridState, baseName: string): { docs: MvDoc[]; orpha
   const lvStations = stationsOf(lvOnly);
   const lvRefOf = new Map(lvStations.map((st, si) => [
     st.id,
-    slugify(lvStations.length > 1 ? `${baseName}-${si + 1}` : baseName),
+    lvStations.length > 1 ? `${baseName}-${si + 1}` : baseName,
   ]));
   const mvAdj = new Map<string, string[]>();
   for (const l of g.lines) {

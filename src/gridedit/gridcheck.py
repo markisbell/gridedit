@@ -228,8 +228,15 @@ def export_grid_mv(doc: dict, filename: str | None = None) -> dict:
     if doc.get("format") != "gridedit-mv":
         raise ValueError("missing format='gridedit-mv'")
     rep = run_check_mv(doc)["echeck"]
-    doc = dict(doc, echeck={"ok": rep["ok"],
-                            "failures": [c["name"] for c in rep["checks"] if not c["ok"]]})
+    # ``lv_ref`` arrives as the LV export's RAW display name — the backend
+    # owns the filename slugs, so it is normalized HERE (the editor mirrors
+    # no slug logic). slugify is idempotent: already-slugged values from
+    # older clients pass through unchanged.
+    buses = [dict(b, lv_ref=slugify(str(b["lv_ref"]))) if b.get("lv_ref") else b
+             for b in doc.get("buses", [])]
+    doc = dict(doc, buses=buses,
+               echeck={"ok": rep["ok"],
+                       "failures": [c["name"] for c in rep["checks"] if not c["ok"]]})
     return _write_export(doc, filename)
 
 

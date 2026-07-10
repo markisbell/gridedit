@@ -6,7 +6,7 @@ import { buildStreetGraph, routeOnStreets, snapCandidates, snapToStreets, type S
 import {
   DEFAULT_CABLE, DEFAULT_MV_LINE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO,
   MAIN_CABLES, MV_LINES, SERVICE_CABLES,
-  bumpSeq, emptyGrid, gridReducer, layerOf, newId, stationsOf,
+  bumpSeq, emptyGrid, gridReducer, layerOf, loadCatalogs, newId, stationsOf,
   type GridLine, type GridNode, type Layer, type Selection, type Tool,
 } from "./model";
 import { editTools } from "./tools";
@@ -58,6 +58,9 @@ export default function App() {
     () => grid.lines.filter((l) => l.role === "main" && layerOf(l) === "lv"), [grid]);
   const hvStations = useMemo(
     () => Object.values(grid.nodes).filter((n) => n.kind === "hvstation"), [grid]);
+
+  // refresh the cable catalogs from the backend (single source: gridgen)
+  useEffect(() => { loadCatalogs(); }, []);
 
   // transient hints fade out on their own
   useEffect(() => {

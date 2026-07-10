@@ -1,5 +1,4 @@
 // The editor's grid model — what M5 serializes to gridformat (osm_lv_grid.schema).
-// Cable values mirror ../gridgen/src/gridgen/cables.py (NAYY-J aluminium, buried).
 import type { LonLat } from "./types";
 
 export interface Cable {
@@ -9,7 +8,10 @@ export interface Cable {
   imax: number;  // kA, one cable
 }
 
-// Main-line catalogue, ordered by ampacity (gridgen MAIN_CATALOG).
+// LV cable catalogs: the SOURCE OF TRUTH is gridgen (cables.py), served by
+// the backend as GET /catalogs. The values below are only the startup seed
+// (offline fallback); loadCatalogs() replaces them in place before drawing
+// begins, so a gridgen catalog change propagates without touching this file.
 export const MAIN_CABLES: Cable[] = [
   { type: "NAYY 4x95", r: 0.32, x: 0.08, imax: 0.225 },
   { type: "NAYY 4x120", r: 0.253, x: 0.078, imax: 0.258 },
@@ -17,7 +19,6 @@ export const MAIN_CABLES: Cable[] = [
   { type: "NAYY 3x185/95", r: 0.164, x: 0.077, imax: 0.333 },
   { type: "NAYY 3x240/120", r: 0.125, x: 0.077, imax: 0.39 },
 ];
-// House-connection catalogue (gridgen SERVICE_CATALOG).
 export const SERVICE_CABLES: Cable[] = [
   { type: "NAYY 4x25", r: 1.2, x: 0.082, imax: 0.107 },
   { type: "NAYY 4x35", r: 0.868, x: 0.082, imax: 0.129 },
@@ -25,6 +26,20 @@ export const SERVICE_CABLES: Cable[] = [
   { type: "NAYY 4x70", r: 0.443, x: 0.08, imax: 0.188 },
   { type: "NAYY 4x95", r: 0.32, x: 0.08, imax: 0.225 },
 ];
+
+/** Refresh both catalogs from the backend (gridgen's cables.py). Mutates the
+ *  exported arrays IN PLACE so every consumer — dropdowns, export lookups,
+ *  the map style — sees the fetched values without re-importing. Failures
+ *  keep the seed: the editor stays usable against an older backend. */
+export async function loadCatalogs(): Promise<void> {
+  try {
+    const r = await fetch("/api/catalogs");
+    if (!r.ok) return;
+    const c = (await r.json()) as { main?: Cable[]; service?: Cable[] };
+    if (c.main?.length) MAIN_CABLES.splice(0, MAIN_CABLES.length, ...c.main);
+    if (c.service?.length) SERVICE_CABLES.splice(0, SERVICE_CABLES.length, ...c.service);
+  } catch { /* offline / old backend: keep the seed */ }
+}
 export const DEFAULT_CABLE = "NAYY 4x150";
 export const DEFAULT_SERVICE_CABLE = "NAYY 4x25";
 export const DEFAULT_PEAK_KW = 4;     // diversified household peak per connection
