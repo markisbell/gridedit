@@ -50,6 +50,11 @@ def osm(s: float = Query(...), w: float = Query(...),
         raise HTTPException(422, str(exc))
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Overpass request failed: {exc}")
+    except (ValueError, KeyError) as exc:
+        # an OVERLOADED Overpass may answer 200 with a truncated/HTML body —
+        # that parse failure is an upstream problem, not a server bug (502,
+        # not a bare 500, so the editor shows a retryable error)
+        raise HTTPException(502, f"Overpass returned an unusable response: {exc!r}")
 
 
 @app.get("/geocode")
