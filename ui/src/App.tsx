@@ -6,10 +6,10 @@ import { buildStreetGraph, routeOnStreets, snapCandidates, snapToStreets, type S
 import {
   DEFAULT_CABLE, DEFAULT_MV_LINE, DEFAULT_SERVICE_CABLE, DEFAULT_TRAFO,
   MAIN_CABLES, MV_LINES, SERVICE_CABLES,
-  bumpSeq, emptyGrid, gridReducer, layerOf, lvEndpoint, mvEndpoint, nearestNode,
-  newId, polyLen, snapToGridLines, sourceOf, stationOf, stationsOf,
+  bumpSeq, emptyGrid, gridReducer, layerOf, newId, stationsOf,
   type GridLine, type GridNode, type Layer, type Selection, type Tool,
 } from "./model";
+import { editTools } from "./tools";
 import { fromGridformat, fromMvDoc } from "./export";
 import CheckPanel from "./components/CheckPanel";
 import EditorMap from "./components/EditorMap";
@@ -19,8 +19,6 @@ import MenuTab from "./components/MenuTab";
 import SearchBox from "./components/SearchBox";
 import SidePanel from "./components/SidePanel";
 
-const NODE_JOIN_M = 15;   // clicks this close to an existing node connect to it
-const CABINET_SNAP_M = 20;
 const HOUSE_STUB_M = 120; // how far a building center may sit from the street
 const DIRECT_DROP_M = 40; // a cabinet this close connects with a straight drop
 const LONG_DROP_M = 45;   // laterals beyond this get a warning (practice ~35 m)
@@ -262,259 +260,18 @@ export default function App() {
     }
   };
 
+  // map click with an edit tool active: dispatch to the tool's handler
+  // (tools.ts); pan/select need no handler, the house tool works on
+  // buildings (onBuilding) instead of bare map clicks
   const onMapEdit = (p: LonLat, sn: Snap | null, free: boolean) => {
     if (!graph) return;
-    const distM = (a: LonLat, b: LonLat) => {
-      const am = graph.toM(a);
-      const bm = graph.toM(b);
-      return Math.hypot(bm[0] - am[0], bm[1] - am[1]);
-    };
-    if (tool === "station") {
-      const pos = free ? p : sn?.point;   // Ctrl -> exactly where clicked
-      if (!pos) {
-        setHint(t("hint.offStreet"));
-        return;
-      }
-      const id = newId("s");
-      dispatchU({ type: "placeStation", id, pos });
-      setTool("pan");
-      setSelection({ kind: "station", id });
-      return;
-    }
-    if (tool === "line") {
-      if (!stations.length) {
-        setHint(t("hint.needStation"));
-        return;
-      }
-      // node lookup: what's under the cursor wins; only then the snapped street
-      // point (a free-placed node can sit just off a street — the raw position
-      // must find it even when the click would snap away from it)
-      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, lvEndpoint)
-        ?? (!free && sn ? nearestNode(grid, sn.point, graph.toM, NODE_JOIN_M, lvEndpoint) : null);
-      if (!drawFrom) {
-        if (near) {
-          setDrawFrom(near.id);
-          return;
-        }
-        // tap an existing main cable: split it at the click point (junction)
-        // and start the chain there — e.g. tying a free-placed station into
-        // an already drawn line
-        const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M);
-        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
-        if (gs && line) {
-          const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
-          const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
-          const nodeId = newId("n");
-          dispatchU({
-            type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
-            geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
-            kind: "junction",
-          });
-          setDrawFrom(nodeId);
-          return;
-        }
-        setHint(t("hint.lineStart"));
-        return;
-      }
-      const fromNode = grid.nodes[drawFrom];
-      if (!fromNode) {
-        setDrawFrom(null);
-        return;
-      }
-      let target: { id: string; pos: LonLat } | null =
-        near && near.id !== drawFrom ? near : null;
-      if (target) {
-        // the one hard rule: grids of different substations stay separate
-        const sa = stationOf(grid, drawFrom);
-        const sb = stationOf(grid, target.id);
-        if (sa && sb && sa !== sb) {
-          setHint(t("hint.crossStation"));
-          return;
-        }
-      }
-      if (!target && !free) {
-        // ending on an existing main cable taps it: split at the click point
-        // and connect there (Ctrl skips this for deliberately parallel runs)
-        const taps = grid.lines.filter((l) => l.from !== drawFrom && l.to !== drawFrom);
-        const gs = snapToGridLines(taps, p, graph.toM, NODE_JOIN_M);
-        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
-        if (gs && line) {
-          const sa = stationOf(grid, drawFrom);
-          const sb = stationOf(grid, line.from);
-          if (sa && sb && sa !== sb) {
-            setHint(t("hint.crossStation"));
-            return;
-          }
-          const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
-          const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
-          const nodeId = newId("n");
-          dispatchU({
-            type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
-            geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
-            kind: "junction",
-          });
-          target = { id: nodeId, pos: gs.point };
-        }
-      }
-      let geometry: LonLat[];
-      let lengthM: number;
-      let newPos: LonLat | undefined;
-      if (free) {
-        // Ctrl held: straight segment to exactly where clicked (or the node hit)
-        const toPos = target ? target.pos : p;
-        geometry = [fromNode.pos, toPos];
-        lengthM = distM(fromNode.pos, toPos);
-        newPos = target ? undefined : p;
-      } else {
-        if (!sn && !target) {
-          setHint(t("hint.offStreet"));
-          return;
-        }
-        const fromSnap = snapToStreets(graph, fromNode.pos, 30);
-        const toSnap = target ? snapToStreets(graph, target.pos, 30) : sn;
-        const route = fromSnap && toSnap ? routeOnStreets(graph, fromSnap, toSnap) : null;
-        if (route) {
-          geometry = route.geometry;
-          lengthM = route.lengthM;
-        } else if (fromSnap && toSnap) {
-          setHint(t("hint.noRoute"));       // both on streets but unreachable
-          return;
-        } else {
-          // one endpoint sits off-street (Ctrl-placed earlier): straight segment
-          const toPos = target ? target.pos : toSnap!.point;
-          geometry = [fromNode.pos, toPos];
-          lengthM = distM(fromNode.pos, toPos);
-        }
-        newPos = target ? undefined : (toSnap ?? sn)!.point;
-      }
-      if (lengthM < 0.5) return;
-      const toId = target ? target.id : newId("n");
-      dispatchU({
-        type: "addLine", from: drawFrom, toId,
-        toPos: target ? undefined : newPos,
-        geometry, lengthM, cable: drawCable,
-      });
-      setDrawFrom(toId);                                    // keep chaining
-      return;
-    }
-    if (tool === "cabinet") {
-      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, lvEndpoint);
-      if (near?.kind === "junction") {
-        dispatchU({ type: "cabinetAtNode", nodeId: near.id });
-        setSelection({ kind: "cabinet", id: near.id });
-        return;
-      }
-      const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M);
-      const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
-      if (!gs || !line) {
-        setHint(t("hint.cabinetMiss"));
-        return;
-      }
-      const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
-      const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
-      const nodeId = newId("c");
-      dispatchU({
-        type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
-        geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
-      });
-      setSelection({ kind: "cabinet", id: nodeId });
-      return;
-    }
-    // ----- MV layer tools: everything places FREELY (no street snapping) -----
-    if (tool === "hvstation") {
-      const id = newId("u");
-      dispatchU({ type: "placeHvStation", id, pos: p });
-      setTool("pan");
-      setSelection({ kind: "node", id });
-      return;
-    }
-    if (tool === "consumer") {
-      const id = newId("v");
-      dispatchU({ type: "placeConsumer", id, pos: p, ctype: "charge" });
-      setTool("pan");
-      setSelection({ kind: "node", id });
-      return;
-    }
-    if (tool === "gen") {
-      const id = newId("g");
-      dispatchU({ type: "placeGen", id, pos: p, gtype: "wind" });
-      setTool("pan");
-      setSelection({ kind: "node", id });
-      return;
-    }
-    if (tool === "mvline") {
-      if (!hvStations.length) {
-        setHint(t("hint.needHv"));
-        return;
-      }
-      const near = nearestNode(grid, p, graph.toM, NODE_JOIN_M, mvEndpoint);
-      const mvSplit = (gs: NonNullable<ReturnType<typeof snapToGridLines>>, line: GridLine) => {
-        const geomA = [...line.geometry.slice(0, gs.vi + 1), gs.point];
-        const geomB = [gs.point, ...line.geometry.slice(gs.vi + 1)];
-        const nodeId = newId("n");
-        dispatchU({
-          type: "splitLine", lineId: line.id, nodeId, pos: gs.point,
-          geomA, geomB, lenA: polyLen(geomA, graph.toM), lenB: polyLen(geomB, graph.toM),
-          kind: "junction",
-        });
-        return nodeId;
-      };
-      if (!drawFrom) {
-        if (near) {
-          setDrawFrom(near.id);
-          return;
-        }
-        const gs = snapToGridLines(grid.lines, p, graph.toM, CABINET_SNAP_M, "mv");
-        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
-        if (gs && line) {
-          setDrawFrom(mvSplit(gs, line));
-          return;
-        }
-        setHint(t("hint.mvlineStart"));
-        return;
-      }
-      const fromNode = grid.nodes[drawFrom];
-      if (!fromNode) {
-        setDrawFrom(null);
-        return;
-      }
-      let target: { id: string; pos: LonLat } | null =
-        near && near.id !== drawFrom ? near : null;
-      if (target) {
-        const sa = sourceOf(grid, drawFrom, "mv");
-        const sb = sourceOf(grid, target.id, "mv");
-        if (sa && sb && sa !== sb) {
-          setHint(t("hint.crossHv"));
-          return;
-        }
-      }
-      if (!target) {
-        // ending on an existing MV line taps it (straight split)
-        const taps = grid.lines.filter((l) => l.from !== drawFrom && l.to !== drawFrom);
-        const gs = snapToGridLines(taps, p, graph.toM, NODE_JOIN_M, "mv");
-        const line = gs ? grid.lines.find((l) => l.id === gs.lineId) : undefined;
-        if (gs && line) {
-          const sa = sourceOf(grid, drawFrom, "mv");
-          const sb = sourceOf(grid, line.from, "mv");
-          if (sa && sb && sa !== sb) {
-            setHint(t("hint.crossHv"));
-            return;
-          }
-          target = { id: mvSplit(gs, line), pos: gs.point };
-        }
-      }
-      const toPos = target ? target.pos : p;
-      const lengthM = distM(fromNode.pos, toPos);
-      if (lengthM < 0.5) return;
-      const toId = target ? target.id : newId("n");
-      dispatchU({
-        type: "addLine", from: drawFrom, toId,
-        toPos: target ? undefined : p,
-        geometry: [fromNode.pos, toPos], lengthM, cable: mvCable, layer: "mv",
-      });
-      setDrawFrom(toId);
-      return;
-    }
+    const handler = editTools[tool];
+    if (!handler) return;
+    handler({
+      graph, grid, stations, hvStations, drawFrom, drawCable, mvCable,
+      dispatch: dispatchU, hint: (key: string) => setHint(t(key)),
+      setTool, setSelection, setDrawFrom,
+    }, p, sn, free);
   };
 
   const onBoxSelect = (b: { s: number; w: number; n: number; e: number }) => {
