@@ -1,5 +1,15 @@
 # gridedit — draw distribution grids on the map
 
+![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-orange)
+![AI-generated](https://img.shields.io/badge/source-AI--generated-8A2BE2)
+
+> [!NOTE]
+> **AI-generated code.** The source code, tests and documentation in this
+> repository — including the German user manual — were written by an AI
+> coding agent (Claude Code, Anthropic), working under human direction:
+> a person specified the requirements, reviewed the results and verified
+> the editor live. Treat it accordingly — read before you trust.
+
 An **interactive editor for low- and medium-voltage distribution grids on
 OpenStreetMap**: the manual counterpart to the synthetic
 [`gridgen`](../gridgen) generator. It produces the same **gridformat** JSON that
@@ -81,3 +91,21 @@ gridedit/
 
 Grid file format and cable catalogs are the [`gridgen`](../gridgen) contract;
 the tool it feeds is [`EchtzeitNetzSimulator`](../EchtzeitNetzSimulator).
+
+---
+
+## License
+
+[AGPL-3.0-or-later](LICENSE) — inherited by dependency, not by choice: the
+backend imports the `gridformat` contract, the E-Check and the cable
+catalogs from the AGPL-licensed [gridgen](../gridgen) (which in turn
+depends on ding0/eDisGo), so the combined work is AGPL-bound; the license
+was already declared in `pyproject.toml`. The UI stack itself is
+permissive (React/i18next: MIT; Leaflet: BSD) — if `gridformat` is ever
+split into a permissive package, gridedit can be relicensed more freely.
+
+Drawn grids are program *output* and not covered by the copyleft, but
+they are derived from [OpenStreetMap](https://www.openstreetmap.org/copyright)
+geometry (© OpenStreetMap contributors,
+[ODbL](https://opendatacommons.org/licenses/odbl/)) — keep that
+attribution when redistributing them.
