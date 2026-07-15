@@ -1,4 +1,4 @@
-# gridedit — draw distribution grids on the map
+# gridedit — draw distribution grids on open street maps
 
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-orange)
 ![AI-generated](https://img.shields.io/badge/source-AI--generated-8A2BE2)
