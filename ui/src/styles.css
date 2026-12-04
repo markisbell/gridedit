@@ -389,3 +389,7 @@ button:disabled {
   opacity: 0.45;
   cursor: default;
 }
+
+/* basemap = keyless OSM standard tiles, toned down so the drawn grid stays
+   the only saturated color on the map */
+.leaflet-layer.basemap-light { filter: grayscale(1) contrast(0.8) brightness(1.1); }

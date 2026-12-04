@@ -9,7 +9,12 @@ import {
   widthFor, type GridState, type Layer, type Selection, type Tool,
 } from "../model";
 
-const TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+// Keyless OpenStreetMap standard tiles. (The CARTO basemap used before answers
+// keyless requests with an "API KEY REQUIRED" placeholder tile - seen 2026-11.)
+// The muted light look is a CSS filter on the tile layer (`.basemap-light` in
+// styles.css), so the drawn grid stays the only saturated color on the map.
+// Native tiles end at z19; beyond that Leaflet upscales them.
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const CABLE_COLOR = "#1d4ed8";
 const MV_COLOR = "#9333ea";       // medium-voltage layer: violet
 const SELECT_COLOR = "#f2ae00";   // netzsim station amber
@@ -90,9 +95,9 @@ export default function EditorMap({ selecting, tool, area, graph, grid, selectio
     const map = L.map(elRef.current, { zoomSnap: 0.25, boxZoom: false })
       .setView([54.66, 9.93], 15);          // Kappeln area — a known demo village
     mapRef.current = map;
-    L.tileLayer(TILE_URL, { maxZoom: 20 }).addTo(map);
+    L.tileLayer(TILE_URL, { maxZoom: 20, maxNativeZoom: 19, className: "basemap-light" }).addTo(map);
     L.control.attribution({ prefix: false, position: "bottomleft" }).addAttribution(
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     ).addTo(map);
     areaLayerRef.current = L.layerGroup().addTo(map);
     gridLayerRef.current = L.layerGroup().addTo(map);   // after areaLayer -> cables on top
